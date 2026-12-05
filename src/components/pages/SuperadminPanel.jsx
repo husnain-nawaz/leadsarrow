@@ -2,6 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import {
   Users,
+  LayoutDashboard,
+  Menu,
   CreditCard,
   Database,
   Upload,
@@ -61,19 +63,42 @@ const DEACTIVATION_PRESETS = [
   'Free trial period has ended.'
 ];
 
+const ACCOUNT_VIEWS = [
+  { id: 'customers', label: 'Customer Accounts', icon: Users },
+  { id: 'admins', label: 'Superadmin Staff', icon: Shield },
+  { id: 'all', label: 'All Profiles', icon: Layers }
+];
+
+const NAV_GROUPS = [
+  {
+    label: 'Dashboard',
+    items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }]
+  },
+  { label: 'Accounts & plans', items: ACCOUNT_VIEWS },
+  {
+    label: 'Data ingestion',
+    items: [
+      { id: 'csv', label: 'CSV / Excel', icon: FileSpreadsheet },
+      { id: 'sheets', label: 'Google Sheets', icon: Table },
+      { id: 'mysql', label: 'MySQL / SQL', icon: Server },
+      { id: 'manual', label: 'Manual Entry', icon: Plus }
+    ]
+  }
+];
+
 export default function SuperadminPanel({ onBack }) {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
   const filters = useSelector((state) => state.filters);
 
-  const [activeTab, setActiveTab] = useState('users'); // 'users' | 'ingestion'
-  const [ingestionChannel, setIngestionChannel] = useState('csv'); // 'manual' | 'csv' | 'sheets' | 'mysql'
+  const [section, setSection] = useState('customers');
+  const [menuOpen, setMenuOpen] = useState(false);
+  const menuButton = React.useRef(null);
 
   // Users & Stats state
   const [usersList, setUsersList] = useState([]);
   const [stats, setStats] = useState(null);
   const [loadingUsers, setLoadingUsers] = useState(false);
-  const [userRoleTab, setUserRoleTab] = useState('customers'); // 'customers' | 'admins' | 'all'
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [selectedPlanFilter, setSelectedPlanFilter] = useState('all');
   const [selectedPaymentFilter, setSelectedPaymentFilter] = useState('all');
@@ -306,11 +331,19 @@ export default function SuperadminPanel({ onBack }) {
     );
   };
 
+  const accountView = ACCOUNT_VIEWS.find(view => view.id === section);
+  const adminCount = usersList.filter(isSuperAdminAccount).length;
+  const accountCounts = {
+    customers: usersList.length - adminCount,
+    admins: adminCount,
+    all: usersList.length
+  };
+
   // Filter Users
   const filteredUsers = usersList.filter((u) => {
     const isSuper = isSuperAdminAccount(u);
-    if (userRoleTab === 'customers' && isSuper) return false;
-    if (userRoleTab === 'admins' && !isSuper) return false;
+    if (section === 'customers' && isSuper) return false;
+    if (section === 'admins' && !isSuper) return false;
 
     const q = userSearchQuery.toLowerCase();
     const matchesSearch =
@@ -972,164 +1005,138 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
         </div>
       )}
 
-      {/* KPI Stats Bar */}
-      <div className="bg-white dark:bg-slate-950 border-b border-slate-200 dark:border-slate-800/80 px-3 sm:px-6 py-3 sm:py-4 transition-colors">
-        <div className="max-w-7xl mx-auto grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5 sm:gap-4">
-          <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-            <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-              <span className="truncate">Total Logins / Users</span>
-              <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-500 dark:text-blue-400 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 font-display">
-              {stats?.totalUsers ?? usersList.length}
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              {stats?.paidUsers ?? 0} Paid · {stats?.freeUsers ?? 0} Free
-            </div>
-          </div>
+      <div className="flex flex-1 flex-col md:flex-row">
+        <aside className="shrink-0 border-b border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-950 md:w-56 md:border-b-0 md:border-r">
+          <button
+            ref={menuButton}
+            type="button"
+            aria-expanded={menuOpen}
+            aria-controls="superadmin-navigation"
+            onClick={() => setMenuOpen(!menuOpen)}
+            className="flex w-full items-center gap-2 px-4 py-3 text-sm font-semibold md:hidden"
+          >
+            <Menu className="size-4" />
+            Dashboard menu
+            <ChevronDown className={`ml-auto size-4 transition-transform ${menuOpen ? 'rotate-180' : ''}`} />
+          </button>
+          <nav
+            id="superadmin-navigation"
+            aria-label="Superadmin navigation"
+            className={`${menuOpen ? 'block' : 'hidden'} space-y-5 p-3 md:block md:py-5`}
+          >
+            {NAV_GROUPS.map(({ label, items }) => (
+              <div key={label}>
+                <h2 className="mb-1 px-3 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</h2>
+                {items.map(({ id, label: itemLabel, icon: Icon }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-current={section === id ? 'page' : undefined}
+                    onClick={() => {
+                      setSection(id);
+                      setMenuOpen(false);
+                      if (menuOpen) menuButton.current?.focus();
+                    }}
+                    className={`flex w-full items-center gap-2.5 rounded-lg px-3 py-2.5 text-left text-sm font-semibold transition-colors ${section === id
+                      ? 'bg-orange-50 text-orange-700 dark:bg-orange-500/15 dark:text-orange-300'
+                      : 'text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800'}`}
+                  >
+                    <Icon className="size-4 shrink-0" />
+                    {itemLabel}
+                    {accountCounts[id] != null && <span className="ml-auto text-xs tabular-nums">{accountCounts[id]}</span>}
+                  </button>
+                ))}
+              </div>
+            ))}
+          </nav>
+        </aside>
 
-          <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-            <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-              <span className="truncate">Paid Subscriptions</span>
-              <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-display">
-              {stats?.paidUsers ?? 0} Accounts
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-              Starter ($10), Pro ($39), Unlimited ($79)
-            </div>
-          </div>
+        <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+          {section === 'overview' && (
+            <>
+              <h2 className="mb-4 font-display text-lg font-bold">Overview</h2>
+            <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-2.5 sm:gap-4">
+              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
+                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
+                  <span className="truncate">Total Logins / Users</span>
+                  <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-500 dark:text-blue-400 shrink-0" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 font-display">
+                  {stats?.totalUsers ?? usersList.length}
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  {stats?.paidUsers ?? 0} Paid · {stats?.freeUsers ?? 0} Free
+                </div>
+              </div>
 
-          <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-            <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-              <span className="truncate">Estimated MRR</span>
-              <DollarSign className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 dark:text-orange-400 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-orange-600 dark:text-orange-400 mt-1 font-display">
-              ${stats?.totalRevenue ?? 0} / mo
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Active recurring revenue
-            </div>
-          </div>
+              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
+                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
+                  <span className="truncate">Paid Subscriptions</span>
+                  <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-display">
+                  {stats?.paidUsers ?? 0} Accounts
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
+                  Starter ($10), Pro ($39), Unlimited ($79)
+                </div>
+              </div>
 
-          <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-            <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-              <span className="truncate">Credits Used Today</span>
-              <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 dark:text-amber-400 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 font-display">
-              {(stats?.totalCreditsUsedToday ?? 0).toLocaleString()}
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-              Across all user sessions
-            </div>
-          </div>
+              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
+                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
+                  <span className="truncate">Estimated MRR</span>
+                  <DollarSign className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 dark:text-orange-400 shrink-0" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-orange-600 dark:text-orange-400 mt-1 font-display">
+                  ${stats?.totalRevenue ?? 0} / mo
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Active recurring revenue
+                </div>
+              </div>
 
-          <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl col-span-2 sm:col-span-1 shadow-xs transition-colors">
-            <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-              <span className="truncate">Database Volume (Cluster)</span>
-              <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-500 dark:text-purple-400 shrink-0" />
-            </div>
-            <div className="text-xl sm:text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1 font-display">
-              {(stats?.totalDatabaseLeads ?? 10363428).toLocaleString()}
-            </div>
-            <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
-              <span>DB1: 1.84M</span>
-              <span>·</span>
-              <span>DB2: 4.37M</span>
-              <span>·</span>
-              <span>DB3: 4.15M</span>
-              {Boolean(stats?.clusterNodes?.db4Custom) && (
-                <>
+              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
+                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
+                  <span className="truncate">Credits Used Today</span>
+                  <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 dark:text-amber-400 shrink-0" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 font-display">
+                  {(stats?.totalCreditsUsedToday ?? 0).toLocaleString()}
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
+                  Across all user sessions
+                </div>
+              </div>
+
+              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl col-span-2 xl:col-span-1 shadow-xs transition-colors">
+                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
+                  <span className="truncate">Database Volume (Cluster)</span>
+                  <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-500 dark:text-purple-400 shrink-0" />
+                </div>
+                <div className="text-xl sm:text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1 font-display">
+                  {(stats?.totalDatabaseLeads ?? 10363428).toLocaleString()}
+                </div>
+                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
+                  <span>DB1: 1.84M</span>
                   <span>·</span>
-                  <span>DB4: {Number(stats.clusterNodes.db4Custom).toLocaleString()} custom</span>
-                </>
-              )}
+                  <span>DB2: 4.37M</span>
+                  <span>·</span>
+                  <span>DB3: 4.15M</span>
+                  {Boolean(stats?.clusterNodes?.db4Custom) && (
+                    <>
+                      <span>·</span>
+                      <span>DB4: {Number(stats.clusterNodes.db4Custom).toLocaleString()} custom</span>
+                    </>
+                  )}
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      </div>
+            </>
+          )}
 
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto w-full px-3 sm:px-6 py-4 sm:py-6 flex-1 flex flex-col gap-4 sm:gap-6 min-w-0">
-        {/* Navigation Tabs */}
-        <div className="grid grid-cols-2 sm:flex border-b border-slate-200 dark:border-slate-800 gap-1.5 sm:gap-2">
-          <button
-            type="button"
-            onClick={() => setActiveTab('users')}
-            className={`px-3 sm:px-5 py-2.5 text-xs font-bold transition-all rounded-t-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
-              activeTab === 'users'
-                ? 'bg-white dark:bg-slate-800 text-orange-600 dark:text-orange-400 border-b-2 border-orange-500 shadow-xs'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <Users className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden truncate">Users & Plans ({usersList.length})</span>
-            <span className="hidden sm:inline">User Accounts, Plans & Credit Balances ({usersList.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('ingestion')}
-            className={`px-3 sm:px-5 py-2.5 text-xs font-bold transition-all rounded-t-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 cursor-pointer min-w-0 ${
-              activeTab === 'ingestion'
-                ? 'bg-white dark:bg-slate-800 text-orange-600 dark:text-orange-400 border-b-2 border-orange-500 shadow-xs'
-                : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-800/50'
-            }`}
-          >
-            <Database className="w-4 h-4 shrink-0" />
-            <span className="sm:hidden truncate">Data Ingestion</span>
-            <span className="hidden sm:inline">Data Ingestion Hub (Manual, CSV/Excel, Sheets, MySQL)</span>
-          </button>
-        </div>
-
-        {/* --- TAB 1: USERS & SUBSCRIPTION MANAGEMENT --- */}
-        {activeTab === 'users' && (
-          <div className="space-y-3.5 sm:space-y-4 min-w-0">
-            {/* Superadmin vs Customer Segregation Pills */}
-            <div className="grid grid-cols-3 sm:inline-flex items-center gap-1 sm:gap-2 bg-slate-100 dark:bg-slate-900/70 p-1 rounded-xl w-full sm:w-fit border border-slate-200 dark:border-slate-800">
-              <button
-                type="button"
-                onClick={() => setUserRoleTab('customers')}
-                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${
-                  userRoleTab === 'customers'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Users className="w-3.5 h-3.5 text-orange-500 shrink-0 hidden sm:inline" />
-                <span className="sm:hidden truncate">Customers ({usersList.filter((u) => !isSuperAdminAccount(u)).length})</span>
-                <span className="hidden sm:inline">Customer Accounts ({usersList.filter((u) => !isSuperAdminAccount(u)).length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUserRoleTab('admins')}
-                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${
-                  userRoleTab === 'admins'
-                    ? 'bg-white dark:bg-slate-800 text-orange-600 dark:text-orange-400 shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <Shield className="w-3.5 h-3.5 text-orange-500 shrink-0 hidden sm:inline" />
-                <span className="sm:hidden truncate">Admins ({usersList.filter(isSuperAdminAccount).length})</span>
-                <span className="hidden sm:inline">Superadmin Staff ({usersList.filter(isSuperAdminAccount).length})</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setUserRoleTab('all')}
-                className={`px-2 sm:px-3.5 py-1.5 rounded-lg text-[11px] sm:text-xs font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 min-w-0 ${
-                  userRoleTab === 'all'
-                    ? 'bg-white dark:bg-slate-800 text-slate-900 dark:text-white shadow-xs'
-                    : 'text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white'
-                }`}
-              >
-                <span className="sm:hidden truncate">All ({usersList.length})</span>
-                <span className="hidden sm:inline">All Profiles ({usersList.length})</span>
-              </button>
-            </div>
-
+          {accountView && (
+            <div className="space-y-3.5 sm:space-y-4 min-w-0">
+              <h2 className="font-display text-lg font-bold">{accountView.label}</h2>
             {/* Filters Bar */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 bg-white dark:bg-slate-950 p-3 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs transition-colors">
               <div className="relative w-full lg:w-72">
@@ -2151,66 +2158,8 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
           </div>
         )}
 
-        {/* --- TAB 2: DATA INGESTION HUB --- */}
-        {activeTab === 'ingestion' && (
-          <div className="space-y-6">
-            {/* Ingestion Channels Bar */}
-            <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2 sm:gap-3 bg-white dark:bg-slate-950 p-2 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs transition-colors">
-              <button
-                type="button"
-                onClick={() => setIngestionChannel('csv')}
-                className={`px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-bold rounded-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
-                  ingestionChannel === 'csv'
-                    ? 'bg-orange-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-900'
-                }`}
-              >
-                <FileSpreadsheet className="w-4 h-4 shrink-0" />
-                <span className="truncate">CSV / Excel</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIngestionChannel('sheets')}
-                className={`px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-bold rounded-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
-                  ingestionChannel === 'sheets'
-                    ? 'bg-orange-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-900'
-                }`}
-              >
-                <Table className="w-4 h-4 shrink-0" />
-                <span className="truncate">Google Sheets</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIngestionChannel('mysql')}
-                className={`px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-bold rounded-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
-                  ingestionChannel === 'mysql'
-                    ? 'bg-orange-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-900'
-                }`}
-              >
-                <Server className="w-4 h-4 shrink-0" />
-                <span className="truncate">MySQL / SQL</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setIngestionChannel('manual')}
-                className={`px-3 sm:px-4 py-2 text-[11px] sm:text-xs font-bold rounded-lg flex items-center justify-center sm:justify-start gap-1.5 sm:gap-2 transition-colors cursor-pointer ${
-                  ingestionChannel === 'manual'
-                    ? 'bg-orange-600 text-white'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white hover:bg-slate-100 dark:hover:bg-slate-900'
-                }`}
-              >
-                <Plus className="w-4 h-4 shrink-0" />
-                <span className="truncate">Manual Entry</span>
-              </button>
-            </div>
-
             {/* CHANNEL A: CSV / EXCEL UPLOAD */}
-            {ingestionChannel === 'csv' && (
+            {section === 'csv' && (
               <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-4 sm:p-6 space-y-5 sm:space-y-6 shadow-xs transition-colors">
                 <div>
                   <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display flex items-center gap-2">
@@ -2367,7 +2316,7 @@ Snowflake,snowflake.com,Frank Slootman,Chairman,frank@snowflake.com,+14085550182
             )}
 
             {/* CHANNEL B: GOOGLE SHEETS SYNC */}
-            {ingestionChannel === 'sheets' && (
+            {section === 'sheets' && (
               <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-xs transition-colors">
                 <div>
                   <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display flex items-center gap-2">
@@ -2406,7 +2355,7 @@ Snowflake,snowflake.com,Frank Slootman,Chairman,frank@snowflake.com,+14085550182
             )}
 
             {/* CHANNEL C: MYSQL / DATABASE INGESTION */}
-            {ingestionChannel === 'mysql' && (
+            {section === 'mysql' && (
               <div className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-6 shadow-xs transition-colors">
                 <div>
                   <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display flex items-center gap-2">
@@ -2481,7 +2430,7 @@ Snowflake,snowflake.com,Frank Slootman,Chairman,frank@snowflake.com,+14085550182
             )}
 
             {/* CHANNEL D: MANUAL FORM */}
-            {ingestionChannel === 'manual' && (
+            {section === 'manual' && (
               <form onSubmit={handleManualSubmit} className="bg-white dark:bg-slate-950 border border-slate-200 dark:border-slate-800 rounded-2xl p-6 space-y-5 shadow-xs transition-colors">
                 <div>
                   <h3 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display flex items-center gap-2">
@@ -2613,9 +2562,8 @@ Snowflake,snowflake.com,Frank Slootman,Chairman,frank@snowflake.com,+14085550182
                 </div>
               </form>
             )}
-          </div>
-        )}
-      </main>
+        </section>
+      </div>
     </div>
   );
 }
