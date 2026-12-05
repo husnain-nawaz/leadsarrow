@@ -45,7 +45,6 @@ import {
 import {
   fetchAdminUsersApi,
   updateAdminUserApi,
-  fetchAdminStatsApi,
   batchIngestLeadsApi,
   uploadStreamLeadsApi,
   fetchUploadProgressApi,
@@ -55,6 +54,7 @@ import { fetchLeads } from '../../store/leadsSlice.js';
 import { fetchSavedLists } from '../../store/savedListsSlice.js';
 import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
 import * as XLSX from 'xlsx';
+import AdminOverview from './AdminOverview.jsx';
 import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 
 const DEACTIVATION_PRESETS = [
@@ -102,7 +102,7 @@ export default function SuperadminPanel({ onBack }) {
 
   // Users & Stats state
   const [usersList, setUsersList] = useState([]);
-  const [stats, setStats] = useState(null);
+  const [overviewRefresh, setOverviewRefresh] = useState(0);
   const [loadingUsers, setLoadingUsers] = useState(false);
   const [userSearchQuery, setUserSearchQuery] = useState('');
   const [selectedPlanFilter, setSelectedPlanFilter] = useState('all');
@@ -165,12 +165,8 @@ export default function SuperadminPanel({ onBack }) {
   const loadAdminData = async () => {
     setLoadingUsers(true);
     try {
-      const [usersRes, statsRes] = await Promise.all([
-        fetchAdminUsersApi().catch(() => ({ users: [] })),
-        fetchAdminStatsApi().catch(() => null)
-      ]);
+      const usersRes = await fetchAdminUsersApi();
       setUsersList(usersRes.users || []);
-      setStats(statsRes);
     } catch (err) {
       console.warn('Failed to fetch admin users:', err);
     } finally {
@@ -181,19 +177,11 @@ export default function SuperadminPanel({ onBack }) {
   useEffect(() => {
     loadAdminData();
 
-    // Real-time synchronization: poll users and admin stats every 5 seconds
+    // Keep account lists and sidebar counts current.
     const pollInterval = setInterval(async () => {
       try {
-        const [usersRes, statsRes] = await Promise.all([
-          fetchAdminUsersApi().catch(() => null),
-          fetchAdminStatsApi().catch(() => null)
-        ]);
-        if (usersRes && Array.isArray(usersRes.users)) {
-          setUsersList(usersRes.users);
-        }
-        if (statsRes) {
-          setStats(statsRes);
-        }
+        const usersRes = await fetchAdminUsersApi();
+        if (Array.isArray(usersRes.users)) setUsersList(usersRes.users);
       } catch (e) {
         // quiet poll fail
       }
@@ -925,7 +913,10 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
         <div className="flex items-center gap-2 self-end sm:self-auto shrink-0">
           <button
             type="button"
-            onClick={loadAdminData}
+            onClick={() => {
+              if (section === 'overview') setOverviewRefresh(value => value + 1);
+              loadAdminData();
+            }}
             disabled={loadingUsers}
             title="Refresh superadmin metrics and users"
             className="px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-lg flex items-center gap-1.5 transition-colors cursor-pointer shadow-xs"
@@ -1058,87 +1049,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
 
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
           {section === 'seo' && <SeoSettingsPanel />}
-          {section === 'overview' && (
-            <>
-              <h2 className="mb-4 font-display text-lg font-bold">Overview</h2>
-            <div className="grid grid-cols-2 xl:grid-cols-3 2xl:grid-cols-5 gap-2.5 sm:gap-4">
-              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-                  <span className="truncate">Total Logins / Users</span>
-                  <Users className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-blue-500 dark:text-blue-400 shrink-0" />
-                </div>
-                <div className="text-xl sm:text-2xl font-bold text-slate-900 dark:text-white mt-1 font-display">
-                  {stats?.totalUsers ?? usersList.length}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  {stats?.paidUsers ?? 0} Paid · {stats?.freeUsers ?? 0} Free
-                </div>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-                  <span className="truncate">Paid Subscriptions</span>
-                  <CreditCard className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-emerald-500 dark:text-emerald-400 shrink-0" />
-                </div>
-                <div className="text-xl sm:text-2xl font-bold text-emerald-600 dark:text-emerald-400 mt-1 font-display">
-                  {stats?.paidUsers ?? 0} Accounts
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 truncate">
-                  Starter ($10), Pro ($39), Unlimited ($79)
-                </div>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-                  <span className="truncate">Estimated MRR</span>
-                  <DollarSign className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-orange-500 dark:text-orange-400 shrink-0" />
-                </div>
-                <div className="text-xl sm:text-2xl font-bold text-orange-600 dark:text-orange-400 mt-1 font-display">
-                  ${stats?.totalRevenue ?? 0} / mo
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Active recurring revenue
-                </div>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl shadow-xs transition-colors">
-                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-                  <span className="truncate">Credits Used Today</span>
-                  <Zap className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-amber-500 dark:text-amber-400 shrink-0" />
-                </div>
-                <div className="text-xl sm:text-2xl font-bold text-amber-600 dark:text-amber-400 mt-1 font-display">
-                  {(stats?.totalCreditsUsedToday ?? 0).toLocaleString()}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5">
-                  Across all user sessions
-                </div>
-              </div>
-
-              <div className="bg-slate-50 dark:bg-slate-900/90 border border-slate-200 dark:border-slate-800 p-3 sm:p-3.5 rounded-xl col-span-2 xl:col-span-1 shadow-xs transition-colors">
-                <div className="flex items-center justify-between gap-1 text-slate-500 dark:text-slate-400 text-[11px] sm:text-xs">
-                  <span className="truncate">Database Volume (Cluster)</span>
-                  <Database className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-purple-500 dark:text-purple-400 shrink-0" />
-                </div>
-                <div className="text-xl sm:text-2xl font-bold text-purple-600 dark:text-purple-400 mt-1 font-display">
-                  {(stats?.totalDatabaseLeads ?? 10363428).toLocaleString()}
-                </div>
-                <div className="text-[10px] sm:text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 flex flex-wrap gap-x-1.5">
-                  <span>DB1: 1.84M</span>
-                  <span>·</span>
-                  <span>DB2: 4.37M</span>
-                  <span>·</span>
-                  <span>DB3: 4.15M</span>
-                  {Boolean(stats?.clusterNodes?.db4Custom) && (
-                    <>
-                      <span>·</span>
-                      <span>DB4: {Number(stats.clusterNodes.db4Custom).toLocaleString()} custom</span>
-                    </>
-                  )}
-                </div>
-              </div>
-            </div>
-            </>
-          )}
+          {section === 'overview' && <AdminOverview refresh={overviewRefresh} />}
 
           {accountView && (
             <div className="space-y-3.5 sm:space-y-4 min-w-0">

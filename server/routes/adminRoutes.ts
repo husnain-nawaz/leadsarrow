@@ -2,14 +2,15 @@ import { Router } from 'express';
 import {
   requireSuperAdminMiddleware,
   getAllUsersForAdmin,
-  updateUserByAdmin,
-  getAdminStats
+  updateUserByAdmin
 } from '../auth.ts';
 import { getDataSource, getLeadsDataSource } from '../dataSource.ts';
 import { batchInsertLeads, invalidateGlobalMetricsCache } from '../leadsData.ts';
 import { SavedList } from '../entities/SavedList.ts';
 import { Lead } from '../entities/Lead.ts';
 import { InvalidSeoSettings, readSeoSettings, writeSeoSettings } from '../seo.ts';
+
+import { getClusterVolume, getCustomerActivity } from '../adminAnalytics.ts';
 
 const router = Router();
 
@@ -52,12 +53,15 @@ router.put('/users/:id', requireSuperAdminMiddleware, async (req: any, res) => {
   }
 });
 
-router.get('/stats', requireSuperAdminMiddleware, async (_req: any, res) => {
+router.get('/stats', requireSuperAdminMiddleware, async (req, res) => {
+  res.set('Cache-Control', 'no-store');
   try {
-    const stats = await getAdminStats();
-    res.json(stats);
-  } catch (err: any) {
-    res.status(500).json({ error: err.message });
+    if (req.query.scope === 'activity') return res.json(await getCustomerActivity());
+    if (req.query.scope === 'cluster') return res.json(await getClusterVolume());
+    const [activity, cluster] = await Promise.all([getCustomerActivity(), getClusterVolume()]);
+    res.json({ ...activity, ...cluster });
+  } catch {
+    res.status(503).json({ error: 'Database analytics are temporarily unavailable.' });
   }
 });
 

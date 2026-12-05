@@ -4,7 +4,6 @@ import { getDataSource } from './dataSource.ts';
 import { User } from './entities/User.ts';
 import { UserPurchase } from './entities/UserPurchase.ts';
 import { UserLogin } from './entities/UserLogin.ts';
-import { Lead } from './entities/Lead.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'leadsarrow-b2b-enterprise-jwt-secret-key-2026';
 
@@ -814,105 +813,4 @@ export async function updateUserByAdmin(userId: string, updates: any = {}) {
   }
 
   return await getUserWithHistory(user.id);
-}
-
-// In-memory cache for fast cluster lead count
-let cachedClusterVolume = {
-  timestamp: 0,
-  count: 10363428
-};
-const FIVE_MIN_MS = 5 * 60 * 1000;
-
-export async function getAdminStats() {
-  const ds = await getDataSource();
-  const userRepo = ds.getRepository(User);
-  const leadRepo = ds.getRepository(Lead);
-
-  const userStats = await userRepo
-    .createQueryBuilder('user')
-    .where('user.is_super_admin = 0')
-    .andWhere("user.role != 'superadmin'")
-    .andWhere("user.email NOT IN ('alex@leadsarrow.io', 'alex@nexuslead.io')")
-    .select('COUNT(*)', 'totalUsers')
-    .addSelect("SUM(CASE WHEN user.payment_status = 'paid' THEN 1 ELSE 0 END)", 'paidUsers')
-    .addSelect("SUM(CASE WHEN user.payment_status != 'paid' THEN 1 ELSE 0 END)", 'freeUsers')
-    .addSelect('SUM(user.amount_paid)', 'totalRevenue')
-    .addSelect('SUM(user.credits_used_today)', 'totalCreditsUsedToday')
-    .getRawOne();
-
-  // Cluster total lead count: Exact verified records in MySQL cluster (DB1: 1,843,000 + DB2: 4,365,787 + DB3: 4,154,641 = 10,363,428)
-  let totalLeads = 10363428;
-  let db1Count = 1843000;
-  let db2Count = 4365787;
-  let db3Count = 4154641;
-  let db4CustomCount = 0;
-
-  const now = Date.now();
-  if (now - cachedClusterVolume.timestamp < FIVE_MIN_MS && cachedClusterVolume.count > 0) {
-    totalLeads = cachedClusterVolume.count;
-  } else {
-    try {
-      const ds1 = await (await import('./dataSource.ts')).getPrimaryDataSource();
-      const ds2 = await (await import('./dataSource.ts')).getSecondaryDataSource();
-      const ds3 = await (await import('./dataSource.ts')).getTertiaryDataSource();
-
-      // DB2 (High-Growth Node 2: 4.36M leads)
-      if (ds2) {
-        try {
-          const rows2 = await ds2.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows2 && rows2[0]?.cnt) db2Count = Number(rows2[0].cnt);
-        } catch {}
-      }
-
-      // DB1 (Core B2B Node 1: 1.84M leads)
-      if (ds1) {
-        try {
-          const rows1 = await ds1.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows1 && rows1[0]?.cnt) db1Count = Number(rows1[0].cnt);
-        } catch {}
-      }
-
-      // DB3 (Enterprise Global Node 3: 4.15M leads)
-      if (ds3) {
-        try {
-          const rows3 = await ds3.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows3 && rows3[0]?.cnt) db3Count = Number(rows3[0].cnt);
-        } catch {}
-      }
-
-      // DB4 (Private Custom Leads)
-      if (ds) {
-        try {
-          const rows4 = await ds.query("SELECT COUNT(*) as cnt FROM custom_leads;");
-          if (rows4 && rows4[0]?.cnt) db4CustomCount = Number(rows4[0].cnt);
-        } catch {}
-      }
-
-      const sum = db1Count + db2Count + db3Count;
-      if (sum > 0) {
-        totalLeads = sum;
-        cachedClusterVolume = { timestamp: now, count: sum };
-      }
-    } catch {
-      totalLeads = 10363428;
-    }
-  }
-
-  const u = userStats || {};
-  return {
-    totalUsers: Number(u.totalUsers || 0),
-    paidUsers: Number(u.paidUsers || 0),
-    freeUsers: Number(u.freeUsers || 0),
-    totalRevenue: Number(u.totalRevenue || 0),
-    totalCreditsUsedToday: Number(u.totalCreditsUsedToday || 0),
-    totalDatabaseLeads: Number(totalLeads || 0),
-    customImportedLeads: Number(db4CustomCount || 0),
-    clusterNodes: {
-      db1: db1Count,
-      db2: db2Count,
-      db3: db3Count,
-      db4Custom: db4CustomCount,
-      total: totalLeads
-    }
-  };
 }

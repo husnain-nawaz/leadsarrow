@@ -1,18 +1,5 @@
 var __defProp = Object.defineProperty;
 var __getOwnPropDesc = Object.getOwnPropertyDescriptor;
-var __getOwnPropNames = Object.getOwnPropertyNames;
-var __esm = (fn, res, err) => function __init() {
-  if (err) throw err[0];
-  try {
-    return fn && (res = (0, fn[__getOwnPropNames(fn)[0]])(fn = 0)), res;
-  } catch (e) {
-    throw err = [e], e;
-  }
-};
-var __export = (target, all) => {
-  for (var name in all)
-    __defProp(target, name, { get: all[name], enumerable: true });
-};
 var __decorateClass = (decorators, target, key, kind) => {
   var result = kind > 1 ? void 0 : kind ? __getOwnPropDesc(target, key) : target;
   for (var i = decorators.length - 1, decorator; i >= 0; i--)
@@ -22,287 +9,285 @@ var __decorateClass = (decorators, target, key, kind) => {
   return result;
 };
 
+// server.ts
+import "reflect-metadata";
+
+// server/app.ts
+import express from "express";
+import { readFile as readFile2 } from "node:fs/promises";
+import { createServer as createViteServer } from "vite";
+import path2 from "path";
+
+// server/auth.ts
+import jwt from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+
+// server/dataSource.ts
+import "reflect-metadata";
+import { DataSource } from "typeorm";
+import dotenv from "dotenv";
+
 // server/entities/Lead.ts
 import { Entity, PrimaryColumn, Column, Index, CreateDateColumn } from "typeorm";
-var Lead;
-var init_Lead = __esm({
-  "server/entities/Lead.ts"() {
-    Lead = class {
-    };
-    __decorateClass([
-      PrimaryColumn({ type: "varchar", length: 64 })
-    ], Lead.prototype, "id", 2);
-    __decorateClass([
-      Column({ name: "company_name", type: "varchar", length: 255 })
-    ], Lead.prototype, "companyName", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 255 })
-    ], Lead.prototype, "domain", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 128 })
-    ], Lead.prototype, "industry", 2);
-    __decorateClass([
-      Column({ name: "employee_range", type: "varchar", length: 64, default: "51-200" })
-    ], Lead.prototype, "employeeRange", 2);
-    __decorateClass([
-      Column({ name: "employee_count", type: "int", default: 100 })
-    ], Lead.prototype, "employeeCount", 2);
-    __decorateClass([
-      Column({ name: "revenue_range", type: "varchar", length: 64, default: "$10M - $50M" })
-    ], Lead.prototype, "revenueRange", 2);
-    __decorateClass([
-      Column({ name: "annual_revenue_usd", type: "bigint", default: 25e6 })
-    ], Lead.prototype, "annualRevenueUsd", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 128, default: "United States" })
-    ], Lead.prototype, "country", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 128, default: "San Francisco, CA" })
-    ], Lead.prototype, "city", 2);
-    __decorateClass([
-      Column({ name: "contact_name", type: "varchar", length: 255 })
-    ], Lead.prototype, "contactName", 2);
-    __decorateClass([
-      Column({ name: "contact_title", type: "varchar", length: 255 })
-    ], Lead.prototype, "contactTitle", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 64, default: "Director" })
-    ], Lead.prototype, "seniority", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 128, default: "Sales & Revenue" })
-    ], Lead.prototype, "department", 2);
-    __decorateClass([
-      Column({ name: "contact_email", type: "varchar", length: 255 })
-    ], Lead.prototype, "contactEmail", 2);
-    __decorateClass([
-      Column({ name: "contact_phone", type: "varchar", length: 64, nullable: true })
-    ], Lead.prototype, "contactPhone", 2);
-    __decorateClass([
-      Column({ name: "linkedin_url", type: "varchar", length: 255, nullable: true })
-    ], Lead.prototype, "linkedinUrl", 2);
-    __decorateClass([
-      Column({ name: "verification_status", type: "varchar", length: 32, default: "Verified" })
-    ], Lead.prototype, "verificationStatus", 2);
-    __decorateClass([
-      Column({ name: "funding_stage", type: "varchar", length: 64, default: "Series B" })
-    ], Lead.prototype, "fundingStage", 2);
-    __decorateClass([
-      Column({ name: "tech_stack", type: "json", nullable: true })
-    ], Lead.prototype, "techStack", 2);
-    __decorateClass([
-      Column({ name: "buying_intent_score", type: "int", default: 85 })
-    ], Lead.prototype, "buyingIntentScore", 2);
-    __decorateClass([
-      Column({ name: "founded_year", type: "int", default: 2018 })
-    ], Lead.prototype, "foundedYear", 2);
-    __decorateClass([
-      Column({ name: "has_direct_phone", type: "tinyint", default: 1 })
-    ], Lead.prototype, "hasDirectPhone", 2);
-    __decorateClass([
-      Column({ name: "is_custom", type: "tinyint", default: 0 })
-    ], Lead.prototype, "isCustom", 2);
-    __decorateClass([
-      Column({ name: "is_recent", type: "tinyint", default: 1 })
-    ], Lead.prototype, "isRecent", 2);
-    __decorateClass([
-      Column({ type: "varchar", length: 64, default: "mysql_b2b_database" })
-    ], Lead.prototype, "source", 2);
-    __decorateClass([
-      CreateDateColumn({ name: "created_at" })
-    ], Lead.prototype, "createdAt", 2);
-    Lead = __decorateClass([
-      Entity("leads"),
-      Index("idx_domain", ["domain"]),
-      Index("idx_email", ["contactEmail"]),
-      Index("idx_industry", ["industry"]),
-      Index("idx_country", ["country"]),
-      Index("idx_score", ["buyingIntentScore"]),
-      Index("idx_custom", ["isCustom"]),
-      Index("idx_recent", ["isRecent"]),
-      Index("idx_seniority", ["seniority"]),
-      Index("idx_rev_range", ["revenueRange"]),
-      Index("idx_ind_score", ["industry", "buyingIntentScore"]),
-      Index("idx_ind_sen_score", ["industry", "seniority", "buyingIntentScore"]),
-      Index("idx_company_name", ["companyName"]),
-      Index("idx_emp_count", ["employeeCount"]),
-      Index("idx_ann_rev", ["annualRevenueUsd"]),
-      Index("idx_emp_range", ["employeeRange"]),
-      Index("idx_department", ["department"]),
-      Index("idx_ver_status", ["verificationStatus"]),
-      Index("idx_direct_phone", ["hasDirectPhone"])
-    ], Lead);
-  }
-});
+var Lead = class {
+};
+__decorateClass([
+  PrimaryColumn({ type: "varchar", length: 64 })
+], Lead.prototype, "id", 2);
+__decorateClass([
+  Column({ name: "company_name", type: "varchar", length: 255 })
+], Lead.prototype, "companyName", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 255 })
+], Lead.prototype, "domain", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 128 })
+], Lead.prototype, "industry", 2);
+__decorateClass([
+  Column({ name: "employee_range", type: "varchar", length: 64, default: "51-200" })
+], Lead.prototype, "employeeRange", 2);
+__decorateClass([
+  Column({ name: "employee_count", type: "int", default: 100 })
+], Lead.prototype, "employeeCount", 2);
+__decorateClass([
+  Column({ name: "revenue_range", type: "varchar", length: 64, default: "$10M - $50M" })
+], Lead.prototype, "revenueRange", 2);
+__decorateClass([
+  Column({ name: "annual_revenue_usd", type: "bigint", default: 25e6 })
+], Lead.prototype, "annualRevenueUsd", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 128, default: "United States" })
+], Lead.prototype, "country", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 128, default: "San Francisco, CA" })
+], Lead.prototype, "city", 2);
+__decorateClass([
+  Column({ name: "contact_name", type: "varchar", length: 255 })
+], Lead.prototype, "contactName", 2);
+__decorateClass([
+  Column({ name: "contact_title", type: "varchar", length: 255 })
+], Lead.prototype, "contactTitle", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 64, default: "Director" })
+], Lead.prototype, "seniority", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 128, default: "Sales & Revenue" })
+], Lead.prototype, "department", 2);
+__decorateClass([
+  Column({ name: "contact_email", type: "varchar", length: 255 })
+], Lead.prototype, "contactEmail", 2);
+__decorateClass([
+  Column({ name: "contact_phone", type: "varchar", length: 64, nullable: true })
+], Lead.prototype, "contactPhone", 2);
+__decorateClass([
+  Column({ name: "linkedin_url", type: "varchar", length: 255, nullable: true })
+], Lead.prototype, "linkedinUrl", 2);
+__decorateClass([
+  Column({ name: "verification_status", type: "varchar", length: 32, default: "Verified" })
+], Lead.prototype, "verificationStatus", 2);
+__decorateClass([
+  Column({ name: "funding_stage", type: "varchar", length: 64, default: "Series B" })
+], Lead.prototype, "fundingStage", 2);
+__decorateClass([
+  Column({ name: "tech_stack", type: "json", nullable: true })
+], Lead.prototype, "techStack", 2);
+__decorateClass([
+  Column({ name: "buying_intent_score", type: "int", default: 85 })
+], Lead.prototype, "buyingIntentScore", 2);
+__decorateClass([
+  Column({ name: "founded_year", type: "int", default: 2018 })
+], Lead.prototype, "foundedYear", 2);
+__decorateClass([
+  Column({ name: "has_direct_phone", type: "tinyint", default: 1 })
+], Lead.prototype, "hasDirectPhone", 2);
+__decorateClass([
+  Column({ name: "is_custom", type: "tinyint", default: 0 })
+], Lead.prototype, "isCustom", 2);
+__decorateClass([
+  Column({ name: "is_recent", type: "tinyint", default: 1 })
+], Lead.prototype, "isRecent", 2);
+__decorateClass([
+  Column({ type: "varchar", length: 64, default: "mysql_b2b_database" })
+], Lead.prototype, "source", 2);
+__decorateClass([
+  CreateDateColumn({ name: "created_at" })
+], Lead.prototype, "createdAt", 2);
+Lead = __decorateClass([
+  Entity("leads"),
+  Index("idx_domain", ["domain"]),
+  Index("idx_email", ["contactEmail"]),
+  Index("idx_industry", ["industry"]),
+  Index("idx_country", ["country"]),
+  Index("idx_score", ["buyingIntentScore"]),
+  Index("idx_custom", ["isCustom"]),
+  Index("idx_recent", ["isRecent"]),
+  Index("idx_seniority", ["seniority"]),
+  Index("idx_rev_range", ["revenueRange"]),
+  Index("idx_ind_score", ["industry", "buyingIntentScore"]),
+  Index("idx_ind_sen_score", ["industry", "seniority", "buyingIntentScore"]),
+  Index("idx_company_name", ["companyName"]),
+  Index("idx_emp_count", ["employeeCount"]),
+  Index("idx_ann_rev", ["annualRevenueUsd"]),
+  Index("idx_emp_range", ["employeeRange"]),
+  Index("idx_department", ["department"]),
+  Index("idx_ver_status", ["verificationStatus"]),
+  Index("idx_direct_phone", ["hasDirectPhone"])
+], Lead);
 
 // server/entities/User.ts
 import { Entity as Entity2, PrimaryColumn as PrimaryColumn2, Column as Column2, CreateDateColumn as CreateDateColumn2 } from "typeorm";
-var User;
-var init_User = __esm({
-  "server/entities/User.ts"() {
-    User = class {
-    };
-    __decorateClass([
-      PrimaryColumn2({ type: "varchar", length: 64 })
-    ], User.prototype, "id", 2);
-    __decorateClass([
-      Column2({ type: "varchar", length: 255 })
-    ], User.prototype, "name", 2);
-    __decorateClass([
-      Column2({ type: "varchar", length: 255, unique: true })
-    ], User.prototype, "email", 2);
-    __decorateClass([
-      Column2({ name: "password_hash", type: "varchar", length: 255, nullable: true })
-    ], User.prototype, "passwordHash", 2);
-    __decorateClass([
-      Column2({ type: "varchar", length: 64, default: "Revenue Operations" })
-    ], User.prototype, "role", 2);
-    __decorateClass([
-      Column2({ name: "is_super_admin", type: "tinyint", default: 0 })
-    ], User.prototype, "isSuperAdmin", 2);
-    __decorateClass([
-      Column2({ name: "is_deactivated", type: "tinyint", default: 0 })
-    ], User.prototype, "isDeactivated", 2);
-    __decorateClass([
-      Column2({ name: "deactivation_reason", type: "text", nullable: true })
-    ], User.prototype, "deactivationReason", 2);
-    __decorateClass([
-      Column2({ type: "varchar", length: 255, default: "Growth Workspace" })
-    ], User.prototype, "company", 2);
-    __decorateClass([
-      Column2({ type: "varchar", length: 64, default: "Free Starter" })
-    ], User.prototype, "plan", 2);
-    __decorateClass([
-      Column2({ name: "plan_id", type: "varchar", length: 32, default: "free" })
-    ], User.prototype, "planId", 2);
-    __decorateClass([
-      Column2({ name: "credits_remaining", type: "int", default: 100 })
-    ], User.prototype, "creditsRemaining", 2);
-    __decorateClass([
-      Column2({ name: "daily_credits_limit", type: "int", default: 100 })
-    ], User.prototype, "dailyCreditsLimit", 2);
-    __decorateClass([
-      Column2({ name: "credits_used_today", type: "int", default: 0 })
-    ], User.prototype, "creditsUsedToday", 2);
-    __decorateClass([
-      Column2({ name: "total_credits_used", type: "int", default: 0 })
-    ], User.prototype, "totalCreditsUsed", 2);
-    __decorateClass([
-      Column2({ name: "payment_status", type: "varchar", length: 32, default: "free" })
-    ], User.prototype, "paymentStatus", 2);
-    __decorateClass([
-      Column2({ name: "amount_paid", type: "decimal", precision: 10, scale: 2, default: 0 })
-    ], User.prototype, "amountPaid", 2);
-    __decorateClass([
-      Column2({ name: "total_paid", type: "decimal", precision: 10, scale: 2, default: 0 })
-    ], User.prototype, "totalPaid", 2);
-    __decorateClass([
-      Column2({ name: "auth_provider", type: "varchar", length: 32, default: "jwt" })
-    ], User.prototype, "authProvider", 2);
-    __decorateClass([
-      Column2({ name: "photo_url", type: "text", nullable: true })
-    ], User.prototype, "photoUrl", 2);
-    __decorateClass([
-      Column2({ name: "photo_updated_at", type: "datetime", nullable: true })
-    ], User.prototype, "photoUpdatedAt", 2);
-    __decorateClass([
-      Column2({ name: "photo_updates_count", type: "int", default: 0 })
-    ], User.prototype, "photoUpdatesCount", 2);
-    __decorateClass([
-      Column2({ name: "photo_updates_year", type: "int", default: 0 })
-    ], User.prototype, "photoUpdatesYear", 2);
-    __decorateClass([
-      Column2({ name: "last_login_at", type: "datetime", default: () => "CURRENT_TIMESTAMP" })
-    ], User.prototype, "lastLoginAt", 2);
-    __decorateClass([
-      Column2({ name: "last_credit_reset_at", type: "datetime", nullable: true })
-    ], User.prototype, "lastCreditResetAt", 2);
-    __decorateClass([
-      CreateDateColumn2({ name: "created_at" })
-    ], User.prototype, "createdAt", 2);
-    User = __decorateClass([
-      Entity2("users")
-    ], User);
-  }
-});
+var User = class {
+};
+__decorateClass([
+  PrimaryColumn2({ type: "varchar", length: 64 })
+], User.prototype, "id", 2);
+__decorateClass([
+  Column2({ type: "varchar", length: 255 })
+], User.prototype, "name", 2);
+__decorateClass([
+  Column2({ type: "varchar", length: 255, unique: true })
+], User.prototype, "email", 2);
+__decorateClass([
+  Column2({ name: "password_hash", type: "varchar", length: 255, nullable: true })
+], User.prototype, "passwordHash", 2);
+__decorateClass([
+  Column2({ type: "varchar", length: 64, default: "Revenue Operations" })
+], User.prototype, "role", 2);
+__decorateClass([
+  Column2({ name: "is_super_admin", type: "tinyint", default: 0 })
+], User.prototype, "isSuperAdmin", 2);
+__decorateClass([
+  Column2({ name: "is_deactivated", type: "tinyint", default: 0 })
+], User.prototype, "isDeactivated", 2);
+__decorateClass([
+  Column2({ name: "deactivation_reason", type: "text", nullable: true })
+], User.prototype, "deactivationReason", 2);
+__decorateClass([
+  Column2({ type: "varchar", length: 255, default: "Growth Workspace" })
+], User.prototype, "company", 2);
+__decorateClass([
+  Column2({ type: "varchar", length: 64, default: "Free Starter" })
+], User.prototype, "plan", 2);
+__decorateClass([
+  Column2({ name: "plan_id", type: "varchar", length: 32, default: "free" })
+], User.prototype, "planId", 2);
+__decorateClass([
+  Column2({ name: "credits_remaining", type: "int", default: 100 })
+], User.prototype, "creditsRemaining", 2);
+__decorateClass([
+  Column2({ name: "daily_credits_limit", type: "int", default: 100 })
+], User.prototype, "dailyCreditsLimit", 2);
+__decorateClass([
+  Column2({ name: "credits_used_today", type: "int", default: 0 })
+], User.prototype, "creditsUsedToday", 2);
+__decorateClass([
+  Column2({ name: "total_credits_used", type: "int", default: 0 })
+], User.prototype, "totalCreditsUsed", 2);
+__decorateClass([
+  Column2({ name: "payment_status", type: "varchar", length: 32, default: "free" })
+], User.prototype, "paymentStatus", 2);
+__decorateClass([
+  Column2({ name: "amount_paid", type: "decimal", precision: 10, scale: 2, default: 0 })
+], User.prototype, "amountPaid", 2);
+__decorateClass([
+  Column2({ name: "total_paid", type: "decimal", precision: 10, scale: 2, default: 0 })
+], User.prototype, "totalPaid", 2);
+__decorateClass([
+  Column2({ name: "auth_provider", type: "varchar", length: 32, default: "jwt" })
+], User.prototype, "authProvider", 2);
+__decorateClass([
+  Column2({ name: "photo_url", type: "text", nullable: true })
+], User.prototype, "photoUrl", 2);
+__decorateClass([
+  Column2({ name: "photo_updated_at", type: "datetime", nullable: true })
+], User.prototype, "photoUpdatedAt", 2);
+__decorateClass([
+  Column2({ name: "photo_updates_count", type: "int", default: 0 })
+], User.prototype, "photoUpdatesCount", 2);
+__decorateClass([
+  Column2({ name: "photo_updates_year", type: "int", default: 0 })
+], User.prototype, "photoUpdatesYear", 2);
+__decorateClass([
+  Column2({ name: "last_login_at", type: "datetime", default: () => "CURRENT_TIMESTAMP" })
+], User.prototype, "lastLoginAt", 2);
+__decorateClass([
+  Column2({ name: "last_credit_reset_at", type: "datetime", nullable: true })
+], User.prototype, "lastCreditResetAt", 2);
+__decorateClass([
+  CreateDateColumn2({ name: "created_at" })
+], User.prototype, "createdAt", 2);
+User = __decorateClass([
+  Entity2("users")
+], User);
 
 // server/entities/UserPurchase.ts
 import { Entity as Entity3, PrimaryColumn as PrimaryColumn3, Column as Column3, CreateDateColumn as CreateDateColumn3, Index as Index2 } from "typeorm";
-var UserPurchase;
-var init_UserPurchase = __esm({
-  "server/entities/UserPurchase.ts"() {
-    UserPurchase = class {
-    };
-    __decorateClass([
-      PrimaryColumn3({ type: "varchar", length: 64 })
-    ], UserPurchase.prototype, "id", 2);
-    __decorateClass([
-      Column3({ name: "user_id", type: "varchar", length: 64 })
-    ], UserPurchase.prototype, "userId", 2);
-    __decorateClass([
-      Column3({ name: "invoice_number", type: "varchar", length: 64 })
-    ], UserPurchase.prototype, "invoiceNumber", 2);
-    __decorateClass([
-      CreateDateColumn3({ name: "date" })
-    ], UserPurchase.prototype, "date", 2);
-    __decorateClass([
-      Column3({ name: "plan_name", type: "varchar", length: 128 })
-    ], UserPurchase.prototype, "planName", 2);
-    __decorateClass([
-      Column3({ name: "plan_id", type: "varchar", length: 32 })
-    ], UserPurchase.prototype, "planId", 2);
-    __decorateClass([
-      Column3({ name: "credits_granted", type: "varchar", length: 64 })
-    ], UserPurchase.prototype, "creditsGranted", 2);
-    __decorateClass([
-      Column3({ type: "decimal", precision: 10, scale: 2 })
-    ], UserPurchase.prototype, "amount", 2);
-    __decorateClass([
-      Column3({ type: "varchar", length: 10, default: "USD" })
-    ], UserPurchase.prototype, "currency", 2);
-    __decorateClass([
-      Column3({ type: "varchar", length: 32, default: "Completed" })
-    ], UserPurchase.prototype, "status", 2);
-    __decorateClass([
-      Column3({ name: "payment_method", type: "varchar", length: 128 })
-    ], UserPurchase.prototype, "paymentMethod", 2);
-    UserPurchase = __decorateClass([
-      Entity3("user_purchases"),
-      Index2("idx_user_id", ["userId"])
-    ], UserPurchase);
-  }
-});
+var UserPurchase = class {
+};
+__decorateClass([
+  PrimaryColumn3({ type: "varchar", length: 64 })
+], UserPurchase.prototype, "id", 2);
+__decorateClass([
+  Column3({ name: "user_id", type: "varchar", length: 64 })
+], UserPurchase.prototype, "userId", 2);
+__decorateClass([
+  Column3({ name: "invoice_number", type: "varchar", length: 64 })
+], UserPurchase.prototype, "invoiceNumber", 2);
+__decorateClass([
+  CreateDateColumn3({ name: "date" })
+], UserPurchase.prototype, "date", 2);
+__decorateClass([
+  Column3({ name: "plan_name", type: "varchar", length: 128 })
+], UserPurchase.prototype, "planName", 2);
+__decorateClass([
+  Column3({ name: "plan_id", type: "varchar", length: 32 })
+], UserPurchase.prototype, "planId", 2);
+__decorateClass([
+  Column3({ name: "credits_granted", type: "varchar", length: 64 })
+], UserPurchase.prototype, "creditsGranted", 2);
+__decorateClass([
+  Column3({ type: "decimal", precision: 10, scale: 2 })
+], UserPurchase.prototype, "amount", 2);
+__decorateClass([
+  Column3({ type: "varchar", length: 10, default: "USD" })
+], UserPurchase.prototype, "currency", 2);
+__decorateClass([
+  Column3({ type: "varchar", length: 32, default: "Completed" })
+], UserPurchase.prototype, "status", 2);
+__decorateClass([
+  Column3({ name: "payment_method", type: "varchar", length: 128 })
+], UserPurchase.prototype, "paymentMethod", 2);
+UserPurchase = __decorateClass([
+  Entity3("user_purchases"),
+  Index2("idx_user_id", ["userId"])
+], UserPurchase);
 
 // server/entities/UserLogin.ts
 import { Entity as Entity4, PrimaryGeneratedColumn, Column as Column4, CreateDateColumn as CreateDateColumn4, Index as Index3 } from "typeorm";
-var UserLogin;
-var init_UserLogin = __esm({
-  "server/entities/UserLogin.ts"() {
-    UserLogin = class {
-    };
-    __decorateClass([
-      PrimaryGeneratedColumn()
-    ], UserLogin.prototype, "id", 2);
-    __decorateClass([
-      Column4({ name: "user_id", type: "varchar", length: 64 })
-    ], UserLogin.prototype, "userId", 2);
-    __decorateClass([
-      CreateDateColumn4({ name: "timestamp" })
-    ], UserLogin.prototype, "timestamp", 2);
-    __decorateClass([
-      Column4({ type: "varchar", length: 64, nullable: true })
-    ], UserLogin.prototype, "ip", 2);
-    __decorateClass([
-      Column4({ type: "varchar", length: 128, nullable: true })
-    ], UserLogin.prototype, "location", 2);
-    __decorateClass([
-      Column4({ type: "varchar", length: 128, nullable: true })
-    ], UserLogin.prototype, "device", 2);
-    UserLogin = __decorateClass([
-      Entity4("user_logins"),
-      Index3("idx_login_user", ["userId"])
-    ], UserLogin);
-  }
-});
+var UserLogin = class {
+};
+__decorateClass([
+  PrimaryGeneratedColumn()
+], UserLogin.prototype, "id", 2);
+__decorateClass([
+  Column4({ name: "user_id", type: "varchar", length: 64 })
+], UserLogin.prototype, "userId", 2);
+__decorateClass([
+  CreateDateColumn4({ name: "timestamp" })
+], UserLogin.prototype, "timestamp", 2);
+__decorateClass([
+  Column4({ type: "varchar", length: 64, nullable: true })
+], UserLogin.prototype, "ip", 2);
+__decorateClass([
+  Column4({ type: "varchar", length: 128, nullable: true })
+], UserLogin.prototype, "location", 2);
+__decorateClass([
+  Column4({ type: "varchar", length: 128, nullable: true })
+], UserLogin.prototype, "device", 2);
+UserLogin = __decorateClass([
+  Entity4("user_logins"),
+  Index3("idx_login_user", ["userId"])
+], UserLogin);
 
 // server/entities/SavedList.ts
 import {
@@ -313,66 +298,77 @@ import {
   UpdateDateColumn as UpdateDateColumn2,
   Index as Index4
 } from "typeorm";
-var SavedList;
-var init_SavedList = __esm({
-  "server/entities/SavedList.ts"() {
-    SavedList = class {
-    };
-    __decorateClass([
-      PrimaryColumn4({ type: "varchar", length: 64 })
-    ], SavedList.prototype, "id", 2);
-    __decorateClass([
-      Index4(),
-      Column5({ name: "user_id", type: "varchar", length: 64, nullable: true })
-    ], SavedList.prototype, "userId", 2);
-    __decorateClass([
-      Column5({ type: "varchar", length: 255 })
-    ], SavedList.prototype, "name", 2);
-    __decorateClass([
-      Column5({ type: "text", nullable: true })
-    ], SavedList.prototype, "description", 2);
-    __decorateClass([
-      Column5({ name: "lead_ids", type: "json", nullable: true })
-    ], SavedList.prototype, "leadIds", 2);
-    __decorateClass([
-      Column5({ name: "filter_summary", type: "text", nullable: true })
-    ], SavedList.prototype, "filterSummary", 2);
-    __decorateClass([
-      Column5({ name: "lead_count", type: "int", default: 0 })
-    ], SavedList.prototype, "leadCount", 2);
-    __decorateClass([
-      CreateDateColumn5({ name: "created_at", type: "datetime" })
-    ], SavedList.prototype, "createdAt", 2);
-    __decorateClass([
-      UpdateDateColumn2({ name: "updated_at", type: "datetime" })
-    ], SavedList.prototype, "updatedAt", 2);
-    SavedList = __decorateClass([
-      Entity5({ name: "saved_lists" })
-    ], SavedList);
-  }
-});
+var SavedList = class {
+};
+__decorateClass([
+  PrimaryColumn4({ type: "varchar", length: 64 })
+], SavedList.prototype, "id", 2);
+__decorateClass([
+  Index4(),
+  Column5({ name: "user_id", type: "varchar", length: 64, nullable: true })
+], SavedList.prototype, "userId", 2);
+__decorateClass([
+  Column5({ type: "varchar", length: 255 })
+], SavedList.prototype, "name", 2);
+__decorateClass([
+  Column5({ type: "text", nullable: true })
+], SavedList.prototype, "description", 2);
+__decorateClass([
+  Column5({ name: "lead_ids", type: "json", nullable: true })
+], SavedList.prototype, "leadIds", 2);
+__decorateClass([
+  Column5({ name: "filter_summary", type: "text", nullable: true })
+], SavedList.prototype, "filterSummary", 2);
+__decorateClass([
+  Column5({ name: "lead_count", type: "int", default: 0 })
+], SavedList.prototype, "leadCount", 2);
+__decorateClass([
+  CreateDateColumn5({ name: "created_at", type: "datetime" })
+], SavedList.prototype, "createdAt", 2);
+__decorateClass([
+  UpdateDateColumn2({ name: "updated_at", type: "datetime" })
+], SavedList.prototype, "updatedAt", 2);
+SavedList = __decorateClass([
+  Entity5({ name: "saved_lists" })
+], SavedList);
 
 // server/dataSource.ts
-var dataSource_exports = {};
-__export(dataSource_exports, {
-  AppDataSource: () => AppDataSource,
-  PrimaryDataSource: () => PrimaryDataSource,
-  QuaternaryDataSource: () => QuaternaryDataSource,
-  SecondaryDataSource: () => SecondaryDataSource,
-  TertiaryDataSource: () => TertiaryDataSource,
-  getDataSource: () => getDataSource,
-  getLeadsDataSource: () => getLeadsDataSource,
-  getLeadsReadDataSource: () => getLeadsReadDataSource,
-  getLeadsWriteDataSource: () => getLeadsWriteDataSource,
-  getPrimaryDataSource: () => getPrimaryDataSource,
-  getQuaternaryDataSource: () => getQuaternaryDataSource,
-  getSecondaryDataSource: () => getSecondaryDataSource,
-  getTertiaryDataSource: () => getTertiaryDataSource,
-  initDatabaseSchema: () => initDatabaseSchema
+dotenv.config();
+var AppDataSource = new DataSource({
+  type: "mysql",
+  host: process.env.MYSQL_HOST_DB4 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
+  port: Number(process.env.MYSQL_PORT_DB4 || process.env.MYSQL_PORT || 3306),
+  username: process.env.MYSQL_USER_MAIN || process.env.MYSQL_USER_DB4 || "u340392193_leadsarrow4",
+  password: process.env.MYSQL_PASSWORD_MAIN || process.env.MYSQL_PASSWORD_DB4 || "Player74773/",
+  database: process.env.MYSQL_DATABASE_MAIN || process.env.MYSQL_DATABASE_DB4 || "u340392193_leadsarrow4",
+  synchronize: false,
+  // Schema already exists and indexed
+  logging: false,
+  entities: [User, UserPurchase, UserLogin, SavedList, Lead],
+  extra: {
+    connectionLimit: 15,
+    waitForConnections: true,
+    queueLimit: 0
+  }
 });
-import "reflect-metadata";
-import { DataSource } from "typeorm";
-import dotenv from "dotenv";
+var isInitialized = false;
+var PrimaryDataSource = new DataSource({
+  type: "mysql",
+  host: process.env.MYSQL_HOST_DB1 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
+  port: Number(process.env.MYSQL_PORT_DB1 || process.env.MYSQL_PORT || 3306),
+  username: process.env.MYSQL_USER_DB1 || "u340392193_leadsarrow",
+  password: process.env.MYSQL_PASSWORD_DB1 || "Player74773/",
+  database: process.env.MYSQL_DATABASE_DB1 || "u340392193_leadsarrow",
+  synchronize: false,
+  logging: false,
+  entities: [Lead],
+  extra: {
+    connectionLimit: 10,
+    waitForConnections: true,
+    queueLimit: 0
+  }
+});
+var isDb1Initialized = false;
 async function getPrimaryDataSource() {
   if (!isDb1Initialized) {
     if (!PrimaryDataSource.isInitialized) {
@@ -388,6 +384,23 @@ async function getPrimaryDataSource() {
   }
   return PrimaryDataSource;
 }
+var SecondaryDataSource = new DataSource({
+  type: "mysql",
+  host: process.env.MYSQL_HOST_DB2 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
+  port: Number(process.env.MYSQL_PORT_DB2 || process.env.MYSQL_PORT || 3306),
+  username: process.env.MYSQL_USER_DB2 || "u340392193_leadsarrow2",
+  password: process.env.MYSQL_PASSWORD_DB2 || "Player74773/",
+  database: process.env.MYSQL_DATABASE_DB2 || "u340392193_leadsarrow2",
+  synchronize: false,
+  logging: false,
+  entities: [Lead],
+  extra: {
+    connectionLimit: 10,
+    waitForConnections: true,
+    queueLimit: 0
+  }
+});
+var isDb2Initialized = false;
 async function getSecondaryDataSource() {
   if (!isDb2Initialized) {
     if (!SecondaryDataSource.isInitialized) {
@@ -403,6 +416,23 @@ async function getSecondaryDataSource() {
   }
   return SecondaryDataSource;
 }
+var TertiaryDataSource = new DataSource({
+  type: "mysql",
+  host: process.env.MYSQL_HOST_DB3 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
+  port: Number(process.env.MYSQL_PORT_DB3 || process.env.MYSQL_PORT || 3306),
+  username: process.env.MYSQL_USER_DB3 || "u340392193_leadsarrow3",
+  password: process.env.MYSQL_PASSWORD_DB3 || "Player74773/",
+  database: process.env.MYSQL_DATABASE_DB3 || "u340392193_leadsarrow3",
+  synchronize: false,
+  logging: false,
+  entities: [Lead],
+  extra: {
+    connectionLimit: 10,
+    waitForConnections: true,
+    queueLimit: 0
+  }
+});
+var isDb3Initialized = false;
 async function getTertiaryDataSource() {
   if (!isDb3Initialized) {
     if (!TertiaryDataSource.isInitialized) {
@@ -461,106 +491,8 @@ async function initDatabaseSchema() {
   console.log("TypeORM initialized schema connection.");
   return ds;
 }
-var AppDataSource, isInitialized, PrimaryDataSource, isDb1Initialized, SecondaryDataSource, isDb2Initialized, TertiaryDataSource, isDb3Initialized, QuaternaryDataSource, getQuaternaryDataSource;
-var init_dataSource = __esm({
-  "server/dataSource.ts"() {
-    init_Lead();
-    init_User();
-    init_UserPurchase();
-    init_UserLogin();
-    init_SavedList();
-    dotenv.config();
-    AppDataSource = new DataSource({
-      type: "mysql",
-      host: process.env.MYSQL_HOST_DB4 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
-      port: Number(process.env.MYSQL_PORT_DB4 || process.env.MYSQL_PORT || 3306),
-      username: process.env.MYSQL_USER_MAIN || process.env.MYSQL_USER_DB4 || "u340392193_leadsarrow4",
-      password: process.env.MYSQL_PASSWORD_MAIN || process.env.MYSQL_PASSWORD_DB4 || "Player74773/",
-      database: process.env.MYSQL_DATABASE_MAIN || process.env.MYSQL_DATABASE_DB4 || "u340392193_leadsarrow4",
-      synchronize: false,
-      // Schema already exists and indexed
-      logging: false,
-      entities: [User, UserPurchase, UserLogin, SavedList, Lead],
-      extra: {
-        connectionLimit: 15,
-        waitForConnections: true,
-        queueLimit: 0
-      }
-    });
-    isInitialized = false;
-    PrimaryDataSource = new DataSource({
-      type: "mysql",
-      host: process.env.MYSQL_HOST_DB1 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
-      port: Number(process.env.MYSQL_PORT_DB1 || process.env.MYSQL_PORT || 3306),
-      username: process.env.MYSQL_USER_DB1 || "u340392193_leadsarrow",
-      password: process.env.MYSQL_PASSWORD_DB1 || "Player74773/",
-      database: process.env.MYSQL_DATABASE_DB1 || "u340392193_leadsarrow",
-      synchronize: false,
-      logging: false,
-      entities: [Lead],
-      extra: {
-        connectionLimit: 10,
-        waitForConnections: true,
-        queueLimit: 0
-      }
-    });
-    isDb1Initialized = false;
-    SecondaryDataSource = new DataSource({
-      type: "mysql",
-      host: process.env.MYSQL_HOST_DB2 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
-      port: Number(process.env.MYSQL_PORT_DB2 || process.env.MYSQL_PORT || 3306),
-      username: process.env.MYSQL_USER_DB2 || "u340392193_leadsarrow2",
-      password: process.env.MYSQL_PASSWORD_DB2 || "Player74773/",
-      database: process.env.MYSQL_DATABASE_DB2 || "u340392193_leadsarrow2",
-      synchronize: false,
-      logging: false,
-      entities: [Lead],
-      extra: {
-        connectionLimit: 10,
-        waitForConnections: true,
-        queueLimit: 0
-      }
-    });
-    isDb2Initialized = false;
-    TertiaryDataSource = new DataSource({
-      type: "mysql",
-      host: process.env.MYSQL_HOST_DB3 || (process.env.MYSQL_HOST && process.env.MYSQL_HOST !== "127.0.0.1" && process.env.MYSQL_HOST !== "localhost" ? process.env.MYSQL_HOST : "193.203.184.241"),
-      port: Number(process.env.MYSQL_PORT_DB3 || process.env.MYSQL_PORT || 3306),
-      username: process.env.MYSQL_USER_DB3 || "u340392193_leadsarrow3",
-      password: process.env.MYSQL_PASSWORD_DB3 || "Player74773/",
-      database: process.env.MYSQL_DATABASE_DB3 || "u340392193_leadsarrow3",
-      synchronize: false,
-      logging: false,
-      entities: [Lead],
-      extra: {
-        connectionLimit: 10,
-        waitForConnections: true,
-        queueLimit: 0
-      }
-    });
-    isDb3Initialized = false;
-    QuaternaryDataSource = AppDataSource;
-    getQuaternaryDataSource = getDataSource;
-  }
-});
-
-// server.ts
-import "reflect-metadata";
-
-// server/app.ts
-import express from "express";
-import { readFile as readFile2 } from "node:fs/promises";
-import { createServer as createViteServer } from "vite";
-import path2 from "path";
 
 // server/auth.ts
-init_dataSource();
-init_User();
-init_UserPurchase();
-init_UserLogin();
-init_Lead();
-import jwt from "jsonwebtoken";
-import bcrypt from "bcryptjs";
 var JWT_SECRET = process.env.JWT_SECRET || "leadsarrow-b2b-enterprise-jwt-secret-key-2026";
 var PLAN_LIMITS = {
   free: { name: "Free Starter", limit: 100, price: 0, status: "free" },
@@ -1240,84 +1172,6 @@ async function updateUserByAdmin(userId, updates = {}) {
   }
   return await getUserWithHistory(user.id);
 }
-var cachedClusterVolume = {
-  timestamp: 0,
-  count: 10363428
-};
-var FIVE_MIN_MS = 5 * 60 * 1e3;
-async function getAdminStats() {
-  const ds = await getDataSource();
-  const userRepo = ds.getRepository(User);
-  const leadRepo = ds.getRepository(Lead);
-  const userStats = await userRepo.createQueryBuilder("user").where("user.is_super_admin = 0").andWhere("user.role != 'superadmin'").andWhere("user.email NOT IN ('alex@leadsarrow.io', 'alex@nexuslead.io')").select("COUNT(*)", "totalUsers").addSelect("SUM(CASE WHEN user.payment_status = 'paid' THEN 1 ELSE 0 END)", "paidUsers").addSelect("SUM(CASE WHEN user.payment_status != 'paid' THEN 1 ELSE 0 END)", "freeUsers").addSelect("SUM(user.amount_paid)", "totalRevenue").addSelect("SUM(user.credits_used_today)", "totalCreditsUsedToday").getRawOne();
-  let totalLeads = 10363428;
-  let db1Count = 1843e3;
-  let db2Count = 4365787;
-  let db3Count = 4154641;
-  let db4CustomCount = 0;
-  const now = Date.now();
-  if (now - cachedClusterVolume.timestamp < FIVE_MIN_MS && cachedClusterVolume.count > 0) {
-    totalLeads = cachedClusterVolume.count;
-  } else {
-    try {
-      const ds1 = await (await Promise.resolve().then(() => (init_dataSource(), dataSource_exports))).getPrimaryDataSource();
-      const ds2 = await (await Promise.resolve().then(() => (init_dataSource(), dataSource_exports))).getSecondaryDataSource();
-      const ds3 = await (await Promise.resolve().then(() => (init_dataSource(), dataSource_exports))).getTertiaryDataSource();
-      if (ds2) {
-        try {
-          const rows2 = await ds2.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows2 && rows2[0]?.cnt) db2Count = Number(rows2[0].cnt);
-        } catch {
-        }
-      }
-      if (ds1) {
-        try {
-          const rows1 = await ds1.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows1 && rows1[0]?.cnt) db1Count = Number(rows1[0].cnt);
-        } catch {
-        }
-      }
-      if (ds3) {
-        try {
-          const rows3 = await ds3.query("SELECT COUNT(*) as cnt FROM leads;");
-          if (rows3 && rows3[0]?.cnt) db3Count = Number(rows3[0].cnt);
-        } catch {
-        }
-      }
-      if (ds) {
-        try {
-          const rows4 = await ds.query("SELECT COUNT(*) as cnt FROM custom_leads;");
-          if (rows4 && rows4[0]?.cnt) db4CustomCount = Number(rows4[0].cnt);
-        } catch {
-        }
-      }
-      const sum = db1Count + db2Count + db3Count;
-      if (sum > 0) {
-        totalLeads = sum;
-        cachedClusterVolume = { timestamp: now, count: sum };
-      }
-    } catch {
-      totalLeads = 10363428;
-    }
-  }
-  const u = userStats || {};
-  return {
-    totalUsers: Number(u.totalUsers || 0),
-    paidUsers: Number(u.paidUsers || 0),
-    freeUsers: Number(u.freeUsers || 0),
-    totalRevenue: Number(u.totalRevenue || 0),
-    totalCreditsUsedToday: Number(u.totalCreditsUsedToday || 0),
-    totalDatabaseLeads: Number(totalLeads || 0),
-    customImportedLeads: Number(db4CustomCount || 0),
-    clusterNodes: {
-      db1: db1Count,
-      db2: db2Count,
-      db3: db3Count,
-      db4Custom: db4CustomCount,
-      total: totalLeads
-    }
-  };
-}
 
 // server/routes/index.ts
 import { Router as Router6 } from "express";
@@ -1386,7 +1240,6 @@ var authRoutes_default = router;
 
 // server/routes/customLeadsRoutes.ts
 import { Router as Router2 } from "express";
-init_dataSource();
 var router2 = Router2();
 router2.get("/", requireJwtMiddleware, async (req, res) => {
   try {
@@ -1453,11 +1306,11 @@ router2.get("/", requireJwtMiddleware, async (req, res) => {
       whereClause += " AND (company_name LIKE ? OR contact_name LIKE ? OR domain LIKE ? OR contact_email LIKE ?)";
       sqlParams.push(`%${q}%`, `%${q}%`, `%${q}%`, `%${q}%`);
     }
-    const countRows = await ds.query(
+    const countRows2 = await ds.query(
       `SELECT COUNT(*) as total FROM custom_leads ${whereClause}`,
       sqlParams
     );
-    const total = Number(countRows[0]?.total || 0);
+    const total = Number(countRows2[0]?.total || 0);
     const rawRows = await ds.query(
       `SELECT * FROM custom_leads ${whereClause} ORDER BY created_at DESC`,
       sqlParams
@@ -1944,11 +1797,8 @@ var customLeadsRoutes_default = router2;
 
 // server/routes/leadsRoutes.ts
 import { Router as Router3 } from "express";
-init_dataSource();
 
 // server/leadsData.ts
-init_dataSource();
-init_Lead();
 var FILTER_TAXONOMY = {
   industries: [
     "Business Services",
@@ -2247,11 +2097,11 @@ async function queryLeadsDatabase(params = {}, userId) {
         whereClause += " AND buying_intent_score >= ?";
         sqlParams.push(minScore);
       }
-      const countRows = await ds4.query(
+      const countRows2 = await ds4.query(
         `SELECT COUNT(*) as total FROM custom_leads ${whereClause}`,
         sqlParams
       );
-      const totalMatches2 = Number(countRows[0]?.total || 0);
+      const totalMatches2 = Number(countRows2[0]?.total || 0);
       const rawRows = await ds4.query(
         `SELECT * FROM custom_leads ${whereClause} ORDER BY created_at DESC LIMIT ? OFFSET ?`,
         [...sqlParams, safePageSize, offset]
@@ -3004,8 +2854,6 @@ var leadsRoutes_default = router3;
 
 // server/routes/savedListsRoutes.ts
 import { Router as Router4 } from "express";
-init_dataSource();
-init_SavedList();
 var router4 = Router4();
 router4.get("/", async (req, res) => {
   try {
@@ -3354,9 +3202,6 @@ var savedListsRoutes_default = router4;
 
 // server/routes/adminRoutes.ts
 import { Router as Router5 } from "express";
-init_dataSource();
-init_SavedList();
-init_Lead();
 
 // server/seo.ts
 import { randomUUID } from "node:crypto";
@@ -3475,6 +3320,97 @@ function renderSitemap(settings) {
 `;
 }
 
+// server/adminAnalytics.ts
+var customer = `COALESCE(u.is_super_admin, 0) = 0 AND COALESCE(u.role, '') <> 'superadmin'
+  AND u.email NOT IN ('alex@leadsarrow.io', 'alex@nexuslead.io')`;
+async function getCustomerActivity() {
+  const db = await getDataSource();
+  const [summary] = await db.query(`
+    SELECT DATE_FORMAT(CURRENT_DATE, '%Y-%m-%d') AS today,
+      COUNT(*) AS customers,
+      COUNT(CASE WHEN u.payment_status = 'paid' THEN 1 END) AS paid,
+      COUNT(CASE WHEN u.payment_status = 'paid' AND u.is_deactivated = 0 THEN 1 END) AS subscriptions,
+      COALESCE(SUM(CASE WHEN u.payment_status = 'paid' AND u.is_deactivated = 0 THEN u.amount_paid END), 0) AS mrr,
+      COALESCE(SUM(u.credits_used_today), 0) AS credits
+    FROM users u WHERE ${customer}`);
+  const days = Array.from({ length: 7 }, (_, i) => {
+    const date = /* @__PURE__ */ new Date(summary.today + "T00:00:00Z");
+    date.setUTCDate(date.getUTCDate() - 6 + i);
+    return { day: date.toISOString().slice(0, 10), signups: 0, logins: 0, customersSignedIn: 0, paymentsUsd: 0 };
+  });
+  const range = [days[0].day, summary.today];
+  const [registrations, sessions, payments] = await Promise.all([
+    db.query(`SELECT DATE_FORMAT(u.created_at, '%Y-%m-%d') AS day, COUNT(*) AS signups
+      FROM users u WHERE ${customer} AND u.created_at >= ? AND u.created_at < DATE_ADD(?, INTERVAL 1 DAY)
+      GROUP BY day`, range),
+    db.query(`SELECT DATE_FORMAT(l.timestamp, '%Y-%m-%d') AS day, COUNT(*) AS logins,
+        COUNT(DISTINCT l.user_id) AS customersSignedIn
+      FROM user_logins l JOIN users u ON u.id = l.user_id WHERE ${customer}
+        AND l.timestamp >= ? AND l.timestamp < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY day`, range),
+    db.query(`SELECT DATE_FORMAT(p.date, '%Y-%m-%d') AS day, SUM(p.amount) AS paymentsUsd
+      FROM user_purchases p JOIN users u ON u.id = p.user_id WHERE ${customer}
+        AND p.status = 'Completed' AND p.currency = 'USD'
+        AND p.date >= ? AND p.date < DATE_ADD(?, INTERVAL 1 DAY) GROUP BY day`, range)
+  ]);
+  for (const day of days) {
+    const sessionsOnDay = sessions.find((r) => r.day === day.day);
+    day.signups = Number(registrations.find((r) => r.day === day.day)?.signups ?? 0);
+    day.logins = Number(sessionsOnDay?.logins ?? 0);
+    day.customersSignedIn = Number(sessionsOnDay?.customersSignedIn ?? 0);
+    day.paymentsUsd = Number(payments.find((r) => r.day === day.day)?.paymentsUsd ?? 0);
+  }
+  return {
+    updatedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    days,
+    totalUsers: Number(summary.customers),
+    paidUsers: Number(summary.paid),
+    freeUsers: Number(summary.customers) - Number(summary.paid),
+    activeSubscriptions: Number(summary.subscriptions),
+    totalRevenue: Number(summary.mrr),
+    totalCreditsUsedToday: Number(summary.credits)
+  };
+}
+async function countRows(db, table) {
+  if (!db) return null;
+  try {
+    const [row] = await db.query(`SELECT COUNT(*) AS records FROM ${table}`);
+    return Number(row.records);
+  } catch {
+    return null;
+  }
+}
+async function measureCluster() {
+  const appDb = await getDataSource();
+  const [db1, db2, db3, db4, db4Custom] = await Promise.all([
+    getPrimaryDataSource().then((db) => countRows(db, "leads")),
+    getSecondaryDataSource().then((db) => countRows(db, "leads")),
+    getTertiaryDataSource().then((db) => countRows(db, "leads")),
+    countRows(appDb, "leads"),
+    countRows(appDb, "custom_leads")
+  ]);
+  const total = db1 === null || db2 === null || db3 === null || db4 === null ? null : db1 + db2 + db3 + db4;
+  return {
+    countedAt: (/* @__PURE__ */ new Date()).toISOString(),
+    totalDatabaseLeads: total,
+    customImportedLeads: db4Custom,
+    clusterNodes: { db1, db2, db3, db4, db4Custom, total }
+  };
+}
+var clusterSnapshot;
+var pendingCount;
+async function getClusterVolume() {
+  if (clusterSnapshot && Date.now() - Date.parse(clusterSnapshot.countedAt) < 6e4) return clusterSnapshot;
+  if (!pendingCount) {
+    pendingCount = measureCluster().then((snapshot) => {
+      clusterSnapshot = snapshot;
+      return snapshot;
+    }).finally(() => {
+      pendingCount = void 0;
+    });
+  }
+  return pendingCount;
+}
+
 // server/routes/adminRoutes.ts
 var router5 = Router5();
 router5.get("/seo", requireSuperAdminMiddleware, async (_req, res) => {
@@ -3511,12 +3447,15 @@ router5.put("/users/:id", requireSuperAdminMiddleware, async (req, res) => {
     res.status(400).json({ error: err.message });
   }
 });
-router5.get("/stats", requireSuperAdminMiddleware, async (_req, res) => {
+router5.get("/stats", requireSuperAdminMiddleware, async (req, res) => {
+  res.set("Cache-Control", "no-store");
   try {
-    const stats = await getAdminStats();
-    res.json(stats);
-  } catch (err) {
-    res.status(500).json({ error: err.message });
+    if (req.query.scope === "activity") return res.json(await getCustomerActivity());
+    if (req.query.scope === "cluster") return res.json(await getClusterVolume());
+    const [activity, cluster] = await Promise.all([getCustomerActivity(), getClusterVolume()]);
+    res.json({ ...activity, ...cluster });
+  } catch {
+    res.status(503).json({ error: "Database analytics are temporarily unavailable." });
   }
 });
 router5.post("/leads/batch", requireSuperAdminMiddleware, async (req, res) => {
@@ -3916,7 +3855,6 @@ ${sitemap}`);
 }
 
 // server.ts
-init_dataSource();
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3e3;
   try {

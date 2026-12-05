@@ -318,8 +318,9 @@ export async function updateAdminUserApi(userId, updates) {
   });
 }
 
-export async function fetchAdminStatsApi() {
-  return apiRequest('/api/admin/stats');
+export function fetchAdminStatsApi(scope, signal) {
+  const query = scope ? '?scope=' + encodeURIComponent(scope) : '';
+  return apiRequest('/api/admin/stats' + query, { signal, cache: 'no-store' });
 }
 
 export async function batchIngestLeadsApi({ leads, source, createList, listName }) {
