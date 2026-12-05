@@ -6,7 +6,6 @@ mobile/
 mobile/**
 
 # Build artifacts & caches
-dist/
 build/
 .cache/
 .expo/

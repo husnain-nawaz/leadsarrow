@@ -11,6 +11,7 @@ var __decorateClass = (decorators, target, key, kind) => {
 
 // server.ts
 import "reflect-metadata";
+import { fileURLToPath } from "node:url";
 
 // server/app.ts
 import express from "express";
@@ -3251,19 +3252,42 @@ function validateSettings(input) {
 function settingsFile() {
   return process.env.SEO_SETTINGS_FILE || path.join(homedir(), ".leadsarrow", "seo.json");
 }
+function defaultSeoSettings() {
+  let siteUrl = "https://aliceblue-kudu-967560.hostingersite.com/";
+  if (process.env.APP_URL) {
+    try {
+      siteUrl = new URL(httpUrl(process.env.APP_URL.trim(), false)).origin + "/";
+    } catch {
+    }
+  }
+  return {
+    title: "LeadsArrow | B2B Lead Finder & Company Database",
+    description: "Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.",
+    siteUrl,
+    imageUrl: "",
+    verification: "",
+    indexable: true
+  };
+}
 async function readSeoSettings() {
   try {
     return validateSettings(JSON.parse(await readFile(settingsFile(), "utf8")));
   } catch (error) {
     if (error.code !== "ENOENT") throw error;
-    return validateSettings({
-      title: "LeadsArrow | B2B Lead Finder & Company Database",
-      description: "Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.",
-      siteUrl: process.env.APP_URL || "https://aliceblue-kudu-967560.hostingersite.com",
-      imageUrl: "",
-      verification: "",
-      indexable: true
-    });
+    return defaultSeoSettings();
+  }
+}
+var lastPublished;
+var reportedReadFailure = false;
+async function readPublicSeoSettings() {
+  try {
+    lastPublished = await readSeoSettings();
+    reportedReadFailure = false;
+    return lastPublished;
+  } catch {
+    if (!reportedReadFailure) console.warn("Unable to read published SEO settings; serving fallback metadata.");
+    reportedReadFailure = true;
+    return lastPublished ?? { ...defaultSeoSettings(), indexable: false };
   }
 }
 async function writeSeoSettings(input) {
@@ -3274,6 +3298,7 @@ async function writeSeoSettings(input) {
   try {
     await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
     await rename(temporary, file);
+    lastPublished = settings;
   } finally {
     await rm(temporary, { force: true });
   }
@@ -3801,7 +3826,7 @@ apiRouter.use("/admin", adminRoutes_default);
 var routes_default = apiRouter;
 
 // server/app.ts
-async function createApp() {
+async function createApp(projectRoot = process.cwd()) {
   const app = express();
   app.use(express.json({ limit: "500mb" }));
   app.use(express.urlencoded({ limit: "500mb", extended: true }));
@@ -3811,14 +3836,15 @@ async function createApp() {
     next();
   });
   app.use("/api", routes_default, (_req, res) => res.status(404).json({ error: "API endpoint not found." }));
-  const distPath = path2.join(process.cwd(), "dist");
+  const distPath = path2.join(projectRoot, "dist");
   const vite = process.env.NODE_ENV === "production" ? null : await createViteServer({
+    root: projectRoot,
     server: { middlewareMode: true },
     appType: "custom"
   });
   app.get(["/robots.txt", "/sitemap.xml"], async (req, res, next) => {
     try {
-      const settings = await readSeoSettings();
+      const settings = await readPublicSeoSettings();
       res.set("Cache-Control", "no-cache");
       if (req.path === "/robots.txt") {
         const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml
@@ -3837,8 +3863,8 @@ ${sitemap}`);
   app.get(["/", "/index.html"], async (req, res, next) => {
     try {
       const [settings, template] = await Promise.all([
-        readSeoSettings(),
-        readFile2(path2.join(vite ? process.cwd() : distPath, "index.html"), "utf8")
+        readPublicSeoSettings(),
+        readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8")
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
       const indexable = settings.indexable && req.query.app !== "android" && req.query.platform !== "apk";
@@ -3868,7 +3894,7 @@ async function startServer() {
   } catch (err) {
     console.error("Failed to initialize MySQL:", err.message);
   }
-  const app = await createApp();
+  const app = await createApp(fileURLToPath(new URL(".", import.meta.url)));
   app.listen(PORT, "0.0.0.0", () => {
     console.log(`LeadsArrow B2B Intelligence Server running on http://0.0.0.0:${PORT}`);
   });

@@ -59,17 +59,43 @@ function settingsFile() {
   return process.env.SEO_SETTINGS_FILE || path.join(homedir(), '.leadsarrow', 'seo.json');
 }
 
+function defaultSeoSettings(): SeoSettings {
+  let siteUrl = 'https://aliceblue-kudu-967560.hostingersite.com/';
+  if (process.env.APP_URL) {
+    try {
+      siteUrl = new URL(httpUrl(process.env.APP_URL.trim(), false)).origin + '/';
+    } catch {
+      // An invalid hosting environment value must not prevent serving the site.
+    }
+  }
+  return {
+    title: 'LeadsArrow | B2B Lead Finder & Company Database',
+    description: 'Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.',
+    siteUrl, imageUrl: '', verification: '', indexable: true
+  };
+}
+
 export async function readSeoSettings(): Promise<SeoSettings> {
   try {
     return validateSettings(JSON.parse(await readFile(settingsFile(), 'utf8')));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
-    return validateSettings({
-      title: 'LeadsArrow | B2B Lead Finder & Company Database',
-      description: 'Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.',
-      siteUrl: process.env.APP_URL || 'https://aliceblue-kudu-967560.hostingersite.com',
-      imageUrl: '', verification: '', indexable: true
-    });
+    return defaultSeoSettings();
+  }
+}
+
+let lastPublished: SeoSettings | undefined;
+let reportedReadFailure = false;
+
+export async function readPublicSeoSettings(): Promise<SeoSettings> {
+  try {
+    lastPublished = await readSeoSettings();
+    reportedReadFailure = false;
+    return lastPublished;
+  } catch {
+    if (!reportedReadFailure) console.warn('Unable to read published SEO settings; serving fallback metadata.');
+    reportedReadFailure = true;
+    return lastPublished ?? { ...defaultSeoSettings(), indexable: false };
   }
 }
 
@@ -81,6 +107,7 @@ export async function writeSeoSettings(input: Partial<SeoSettings>) {
   try {
     await writeFile(temporary, JSON.stringify(settings), { flag: 'wx', mode: 0o600 });
     await rename(temporary, file);
+    lastPublished = settings;
   } finally {
     await rm(temporary, { force: true });
   }

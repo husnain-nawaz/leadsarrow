@@ -4,9 +4,9 @@ import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { optionalAuthMiddleware } from './auth.ts';
 import apiRouter from './routes/index.ts';
-import { readSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
+import { readPublicSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
 
-export async function createApp() {
+export async function createApp(projectRoot = process.cwd()) {
   const app = express();
 
   app.use(express.json({ limit: '500mb' }));
@@ -20,15 +20,16 @@ export async function createApp() {
   });
   app.use('/api', apiRouter, (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 
-  const distPath = path.join(process.cwd(), 'dist');
+  const distPath = path.join(projectRoot, 'dist');
   const vite = process.env.NODE_ENV === 'production' ? null : await createViteServer({
+    root: projectRoot,
     server: { middlewareMode: true },
     appType: 'custom'
   });
 
   app.get(['/robots.txt', '/sitemap.xml'], async (req, res, next) => {
     try {
-      const settings = await readSeoSettings();
+      const settings = await readPublicSeoSettings();
       res.set('Cache-Control', 'no-cache');
       if (req.path === '/robots.txt') {
         const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml\n` : '';
@@ -44,8 +45,8 @@ export async function createApp() {
   app.get(['/', '/index.html'], async (req, res, next) => {
     try {
       const [settings, template] = await Promise.all([
-        readSeoSettings(),
-        readFile(path.join(vite ? process.cwd() : distPath, 'index.html'), 'utf8')
+        readPublicSeoSettings(),
+        readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8')
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
       const indexable = settings.indexable && req.query.app !== 'android' && req.query.platform !== 'apk';

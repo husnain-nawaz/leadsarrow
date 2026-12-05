@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -19,7 +19,15 @@ test('published settings control the homepage, crawler files and native app entr
     }
     await rm(dir, { recursive: true, force: true });
   });
-  const app = await createApp();
+  const projectRoot = process.cwd();
+  const app = await (async () => {
+    process.chdir(dir);
+    try {
+      return await createApp(projectRoot);
+    } finally {
+      process.chdir(projectRoot);
+    }
+  })();
   const server = app.listen(0, '127.0.0.1');
   await new Promise<void>(resolve => server.once('listening', resolve));
   t.after(() => new Promise<void>((resolve, reject) => server.close(err => err ? reject(err) : resolve())));
@@ -30,6 +38,18 @@ test('published settings control the homepage, crawler files and native app entr
 
   assert.equal((await get('/api/admin/seo')).status, 401);
   assert.equal((await fetch(url + '/api/admin/seo', { method: 'PUT' })).status, 401);
+
+  await writeFile(process.env.SEO_SETTINGS_FILE, '{');
+  const coldFallback = await get('/');
+  assert.equal(coldFallback.status, 200);
+  assert.match(await coldFallback.text(), /content="noindex, follow"/);
+  await rm(process.env.SEO_SETTINGS_FILE);
+  process.env.APP_URL = 'unconfigured';
+  assert.equal((await get('/')).status, 200);
+  assert.equal((await get('/sitemap.xml')).status, 200);
+  process.env.APP_URL = 'https://example.test/deployment';
+  assert.equal((await readSeoSettings()).siteUrl, 'https://example.test/');
+
   const settings = {
     ...await readSeoSettings(), title: 'B2B & partners <$&>', description: 'Find "sales" contacts',
     imageUrl: 'https://example.test/share.png', verification: 'google-test_token'
@@ -38,6 +58,12 @@ test('published settings control the homepage, crawler files and native app entr
   await assert.rejects(writeSeoSettings({ ...settings, siteUrl: 'https://example.test/private' }), InvalidSeoSettings);
   assert.deepEqual(await readSeoSettings(), settings);
   const html = await (await get('/')).text();
+  const entry = html.match(/<script[^>]*src="(\/assets\/[^"]+)"/);
+  assert(entry);
+  const asset = await get(entry[1]);
+  assert.equal(asset.status, 200);
+  assert.match(asset.headers.get('content-type') ?? '', /javascript/);
+  assert((await asset.arrayBuffer()).byteLength > 0);
   assert.match(html, /<title>B2B &amp; partners &lt;\$&amp;&gt;<\/title>/);
   assert.equal(html.match(/<title>/g)?.length, 1);
   assert.match(html, /name="description" content="Find &quot;sales&quot; contacts"/);
@@ -58,4 +84,7 @@ test('published settings control the homepage, crawler files and native app entr
   assert.match(await (await get('/index.html')).text(), /content="noindex, follow"/);
   assert.equal((await get('/sitemap.xml')).status, 404);
   assert.doesNotMatch(await (await get('/robots.txt')).text(), /Sitemap:|Disallow: \/\s/);
+  await writeFile(process.env.SEO_SETTINGS_FILE, '{}');
+  assert.match(await (await get('/')).text(), /content="noindex, follow"/);
+  assert.equal((await get('/sitemap.xml')).status, 404);
 });

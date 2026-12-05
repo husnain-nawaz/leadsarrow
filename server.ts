@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { fileURLToPath } from 'node:url';
 import { createApp } from './server/app.ts';
 import { initDatabaseSchema } from './server/dataSource.ts';
 import { ensureSuperAdminSeed, runGlobalDailyCreditReplenishmentSweep } from './server/auth.ts';
@@ -20,7 +21,7 @@ async function startServer() {
     console.error('Failed to initialize MySQL:', err.message);
   }
 
-  const app = await createApp();
+  const app = await createApp(fileURLToPath(new URL('.', import.meta.url)));
 
   app.listen(PORT, '0.0.0.0', () => {
     console.log(`LeadsArrow B2B Intelligence Server running on http://0.0.0.0:${PORT}`);
