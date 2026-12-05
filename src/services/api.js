@@ -299,6 +299,14 @@ export async function removeLeadsBatchFromSavedListOnServerApi(listId, leadIds) 
 }
 
 // Superadmin API functions
+export function fetchSeoSettingsApi() {
+  return apiRequest('/api/admin/seo');
+}
+
+export function saveSeoSettingsApi(settings) {
+  return apiRequest('/api/admin/seo', { method: 'PUT', body: JSON.stringify(settings) });
+}
+
 export async function fetchAdminUsersApi() {
   return apiRequest('/api/admin/users');
 }

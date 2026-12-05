@@ -9,8 +9,29 @@ import { getDataSource, getLeadsDataSource } from '../dataSource.ts';
 import { batchInsertLeads, invalidateGlobalMetricsCache } from '../leadsData.ts';
 import { SavedList } from '../entities/SavedList.ts';
 import { Lead } from '../entities/Lead.ts';
+import { InvalidSeoSettings, readSeoSettings, writeSeoSettings } from '../seo.ts';
 
 const router = Router();
+
+router.get('/seo', requireSuperAdminMiddleware, async (_req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try {
+    res.json(await readSeoSettings());
+  } catch {
+    res.status(500).json({ error: 'The published SEO settings could not be read.' });
+  }
+});
+
+router.put('/seo', requireSuperAdminMiddleware, async (req, res) => {
+  try {
+    res.json(await writeSeoSettings(req.body));
+  } catch (error) {
+    if (error instanceof InvalidSeoSettings) {
+      return res.status(400).json({ error: error.message });
+    }
+    res.status(500).json({ error: 'The server could not save the SEO settings.' });
+  }
+});
 
 // --- SUPERADMIN API (Users, Plans, Payments, Credits & Multi-Channel Ingestion) ---
 router.get('/users', requireSuperAdminMiddleware, async (_req: any, res) => {

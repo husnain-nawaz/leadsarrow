@@ -260,6 +260,7 @@ function getInitialActiveView() {
 function MainApp() {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
+  const isSignedIn = Boolean(user);
   const [isMobileApp] = useState(detectIsMobileApp);
   const [showLandingForLoggedIn, setShowLandingForLoggedIn] = useState(false);
 
@@ -328,6 +329,7 @@ function MainApp() {
 
   // Synchronize hash with activeView and listen to hashchange / popstate
   useEffect(() => {
+    if (!isSignedIn) return;
     const onHashChange = () => {
       try {
         const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
@@ -353,7 +355,7 @@ function MainApp() {
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('popstate', onHashChange);
     };
-  }, [activeView]);
+  }, [activeView, isSignedIn]);
 
   const handleOpenProfileDirectly = () => {
     handleSetActiveView('profile');

@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import {
   Users,
   LayoutDashboard,
+  Globe,
   Menu,
   CreditCard,
   Database,
@@ -54,6 +55,7 @@ import { fetchLeads } from '../../store/leadsSlice.js';
 import { fetchSavedLists } from '../../store/savedListsSlice.js';
 import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
 import * as XLSX from 'xlsx';
+import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 
 const DEACTIVATION_PRESETS = [
   'Subscription payment overdue / payment method update required.',
@@ -72,7 +74,10 @@ const ACCOUNT_VIEWS = [
 const NAV_GROUPS = [
   {
     label: 'Dashboard',
-    items: [{ id: 'overview', label: 'Overview', icon: LayoutDashboard }]
+    items: [
+      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'seo', label: 'SEO', icon: Globe }
+    ]
   },
   { label: 'Accounts & plans', items: ACCOUNT_VIEWS },
   {
@@ -1052,6 +1057,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
         </aside>
 
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+          {section === 'seo' && <SeoSettingsPanel />}
           {section === 'overview' && (
             <>
               <h2 className="mb-4 font-display text-lg font-bold">Overview</h2>

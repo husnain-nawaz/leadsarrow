@@ -1,8 +1,10 @@
 import express from 'express';
+import { readFile } from 'node:fs/promises';
 import { createServer as createViteServer } from 'vite';
 import path from 'path';
 import { optionalAuthMiddleware } from './auth.ts';
 import apiRouter from './routes/index.ts';
+import { readSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
 
 export async function createApp() {
   const app = express();
@@ -12,31 +14,53 @@ export async function createApp() {
   app.use(optionalAuthMiddleware);
 
   // Mount all modular API routes under /api
-  app.use('/api', apiRouter);
+  app.use(['/api', '/downloads'], (_req, res, next) => {
+    res.set('X-Robots-Tag', 'noindex');
+    next();
+  });
+  app.use('/api', apiRouter, (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
 
-  // Vite middleware for development or static serving in production
-  if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa'
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), 'dist');
-    app.use(
-      express.static(distPath, {
-        setHeaders: (res, filePath) => {
-          if (filePath.endsWith('index.html')) {
-            res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-          }
-        }
-      })
-    );
-    app.get('*', (_req, res) => {
-      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
-      res.sendFile(path.join(distPath, 'index.html'));
-    });
-  }
+  const distPath = path.join(process.cwd(), 'dist');
+  const vite = process.env.NODE_ENV === 'production' ? null : await createViteServer({
+    server: { middlewareMode: true },
+    appType: 'custom'
+  });
+
+  app.get(['/robots.txt', '/sitemap.xml'], async (req, res, next) => {
+    try {
+      const settings = await readSeoSettings();
+      res.set('Cache-Control', 'no-cache');
+      if (req.path === '/robots.txt') {
+        const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml\n` : '';
+        return res.type('text/plain').send(`User-agent: *\nDisallow: /api/\nDisallow: /downloads/\n${sitemap}`);
+      }
+      if (!settings.indexable) return res.status(404).type('text/plain').send('No indexable pages.');
+      res.type('application/xml').send(renderSitemap(settings));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.get(['/', '/index.html'], async (req, res, next) => {
+    try {
+      const [settings, template] = await Promise.all([
+        readSeoSettings(),
+        readFile(path.join(vite ? process.cwd() : distPath, 'index.html'), 'utf8')
+      ]);
+      const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
+      const indexable = settings.indexable && req.query.app !== 'android' && req.query.platform !== 'apk';
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
+        .type('html').send(renderSeoHead(html, settings, indexable));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.use(vite ? vite.middlewares : express.static(distPath, { index: false }));
+  app.use((_req, res) => {
+    res.set('X-Robots-Tag', 'noindex').status(404).type('html')
+      .send('<h1>Page not found</h1><p><a href="/">Return to LeadsArrow</a></p>');
+  });
 
   return app;
 }

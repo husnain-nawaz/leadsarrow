@@ -549,8 +549,9 @@ import "reflect-metadata";
 
 // server/app.ts
 import express from "express";
+import { readFile as readFile2 } from "node:fs/promises";
 import { createServer as createViteServer } from "vite";
-import path from "path";
+import path2 from "path";
 
 // server/auth.ts
 init_dataSource();
@@ -3356,7 +3357,144 @@ import { Router as Router5 } from "express";
 init_dataSource();
 init_SavedList();
 init_Lead();
+
+// server/seo.ts
+import { randomUUID } from "node:crypto";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+var InvalidSeoSettings = class extends Error {
+};
+function httpUrl(value, homepage) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new InvalidSeoSettings("Enter a complete URL starting with https:// or http://.");
+  }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash) {
+    throw new InvalidSeoSettings("Use an HTTP or HTTPS URL without credentials or a fragment.");
+  }
+  if (homepage && (url.pathname !== "/" || url.search)) {
+    throw new InvalidSeoSettings("The canonical homepage must be the root URL of your website.");
+  }
+  return url.href;
+}
+function validateSettings(input) {
+  function field(key, max, required = false) {
+    const value = input?.[key];
+    if (typeof value !== "string" || value.trim().length > max || required && !value.trim()) {
+      throw new InvalidSeoSettings(`Check the ${key} field (maximum ${max} characters).`);
+    }
+    return value.trim();
+  }
+  const image = field("imageUrl", 2048);
+  const verification = field("verification", 256);
+  if (verification && !/^[\w-]+$/.test(verification)) {
+    throw new InvalidSeoSettings("Paste only the verification code from the Google HTML tag.");
+  }
+  if (typeof input?.indexable !== "boolean") throw new InvalidSeoSettings("Choose an indexing setting.");
+  return {
+    title: field("title", 150, true),
+    description: field("description", 500, true),
+    siteUrl: httpUrl(field("siteUrl", 2048, true), true),
+    imageUrl: image ? httpUrl(image, false) : "",
+    verification,
+    indexable: input.indexable
+  };
+}
+function settingsFile() {
+  return process.env.SEO_SETTINGS_FILE || path.join(homedir(), ".leadsarrow", "seo.json");
+}
+async function readSeoSettings() {
+  try {
+    return validateSettings(JSON.parse(await readFile(settingsFile(), "utf8")));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return validateSettings({
+      title: "LeadsArrow | B2B Lead Finder & Company Database",
+      description: "Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.",
+      siteUrl: process.env.APP_URL || "https://aliceblue-kudu-967560.hostingersite.com",
+      imageUrl: "",
+      verification: "",
+      indexable: true
+    });
+  }
+}
+async function writeSeoSettings(input) {
+  const settings = validateSettings(input);
+  const file = settingsFile();
+  await mkdir(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+  return settings;
+}
+function escapeMarkup(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function renderSeoHead(template, settings, indexable) {
+  const { siteUrl, imageUrl, verification } = settings;
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "Organization", "@id": siteUrl + "#organization", name: "LeadsArrow", url: siteUrl },
+      { "@type": "WebSite", name: "LeadsArrow", url: siteUrl, publisher: { "@id": siteUrl + "#organization" } }
+    ]
+  };
+  const title = escapeMarkup(settings.title);
+  const description = escapeMarkup(settings.description);
+  const url = escapeMarkup(siteUrl);
+  const tags = [
+    `<title>${title}</title>`,
+    `<meta name="description" content="${description}">`,
+    `<link rel="canonical" href="${url}">`,
+    `<meta name="robots" content="${indexable ? "index, follow" : "noindex, follow"}">`,
+    `<meta property="og:type" content="website">`,
+    `<meta property="og:site_name" content="LeadsArrow">`,
+    `<meta property="og:url" content="${url}">`,
+    `<meta property="og:title" content="${title}">`,
+    `<meta property="og:description" content="${description}">`,
+    `<meta name="twitter:card" content="${imageUrl ? "summary_large_image" : "summary"}">`,
+    `<meta name="twitter:title" content="${title}">`,
+    `<meta name="twitter:description" content="${description}">`,
+    imageUrl && `<meta property="og:image" content="${escapeMarkup(imageUrl)}">`,
+    imageUrl && `<meta name="twitter:image" content="${escapeMarkup(imageUrl)}">`,
+    verification && `<meta name="google-site-verification" content="${escapeMarkup(verification)}">`,
+    `<script type="application/ld+json">${JSON.stringify(graph).replaceAll("<", "\\u003c")}</script>`
+  ];
+  return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => tags.filter(Boolean).join("\n    "));
+}
+function renderSitemap(settings) {
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeMarkup(settings.siteUrl)}</loc></url></urlset>
+`;
+}
+
+// server/routes/adminRoutes.ts
 var router5 = Router5();
+router5.get("/seo", requireSuperAdminMiddleware, async (_req, res) => {
+  res.set("Cache-Control", "no-store");
+  try {
+    res.json(await readSeoSettings());
+  } catch {
+    res.status(500).json({ error: "The published SEO settings could not be read." });
+  }
+});
+router5.put("/seo", requireSuperAdminMiddleware, async (req, res) => {
+  try {
+    res.json(await writeSeoSettings(req.body));
+  } catch (error) {
+    if (error instanceof InvalidSeoSettings) {
+      return res.status(400).json({ error: error.message });
+    }
+    res.status(500).json({ error: "The server could not save the SEO settings." });
+  }
+});
 router5.get("/users", requireSuperAdminMiddleware, async (_req, res) => {
   try {
     const users = await getAllUsersForAdmin();
@@ -3729,20 +3867,51 @@ async function createApp() {
   app.use(express.json({ limit: "500mb" }));
   app.use(express.urlencoded({ limit: "500mb", extended: true }));
   app.use(optionalAuthMiddleware);
-  app.use("/api", routes_default);
-  if (process.env.NODE_ENV !== "production") {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: "spa"
-    });
-    app.use(vite.middlewares);
-  } else {
-    const distPath = path.join(process.cwd(), "dist");
-    app.use(express.static(distPath));
-    app.get("*", (_req, res) => {
-      res.sendFile(path.join(distPath, "index.html"));
-    });
-  }
+  app.use(["/api", "/downloads"], (_req, res, next) => {
+    res.set("X-Robots-Tag", "noindex");
+    next();
+  });
+  app.use("/api", routes_default, (_req, res) => res.status(404).json({ error: "API endpoint not found." }));
+  const distPath = path2.join(process.cwd(), "dist");
+  const vite = process.env.NODE_ENV === "production" ? null : await createViteServer({
+    server: { middlewareMode: true },
+    appType: "custom"
+  });
+  app.get(["/robots.txt", "/sitemap.xml"], async (req, res, next) => {
+    try {
+      const settings = await readSeoSettings();
+      res.set("Cache-Control", "no-cache");
+      if (req.path === "/robots.txt") {
+        const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml
+` : "";
+        return res.type("text/plain").send(`User-agent: *
+Disallow: /api/
+Disallow: /downloads/
+${sitemap}`);
+      }
+      if (!settings.indexable) return res.status(404).type("text/plain").send("No indexable pages.");
+      res.type("application/xml").send(renderSitemap(settings));
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.get(["/", "/index.html"], async (req, res, next) => {
+    try {
+      const [settings, template] = await Promise.all([
+        readSeoSettings(),
+        readFile2(path2.join(vite ? process.cwd() : distPath, "index.html"), "utf8")
+      ]);
+      const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
+      const indexable = settings.indexable && req.query.app !== "android" && req.query.platform !== "apk";
+      res.set("Cache-Control", "no-cache, no-store, must-revalidate").type("html").send(renderSeoHead(html, settings, indexable));
+    } catch (error) {
+      next(error);
+    }
+  });
+  app.use(vite ? vite.middlewares : express.static(distPath, { index: false }));
+  app.use((_req, res) => {
+    res.set("X-Robots-Tag", "noindex").status(404).type("html").send('<h1>Page not found</h1><p><a href="/">Return to LeadsArrow</a></p>');
+  });
   return app;
 }
 
