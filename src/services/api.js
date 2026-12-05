@@ -5,11 +5,11 @@ const STORAGE_USER_KEY = 'leadsarrow_user_profile';
 const STORAGE_REMEMBER_KEY = 'leadsarrow_remembered_credentials';
 
 export function getStoredToken() {
-  return (
-    localStorage.getItem(STORAGE_TOKEN_KEY) ||
-    sessionStorage.getItem(STORAGE_TOKEN_KEY) ||
-    null
-  );
+  try {
+    return localStorage.getItem(STORAGE_TOKEN_KEY) || sessionStorage.getItem(STORAGE_TOKEN_KEY) || null;
+  } catch {
+    return null;
+  }
 }
 
 export function getStoredUser() {

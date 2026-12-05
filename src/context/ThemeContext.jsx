@@ -54,6 +54,7 @@ export function ThemeProvider({ children }) {
     try {
       localStorage.setItem('leadsarrow_theme', theme);
       localStorage.setItem('leadsarrow_landing_theme', theme);
+      document.cookie = `leadsarrow_theme=${theme}; Path=/; Max-Age=31536000; SameSite=Lax`;
     } catch {}
     applyThemeToDom(theme);
   }, [theme]);

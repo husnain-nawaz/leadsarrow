@@ -5,6 +5,7 @@ import path from 'path';
 import { optionalAuthMiddleware } from './auth.ts';
 import apiRouter from './routes/index.ts';
 import { readPublicSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
+import { renderPublicLanding } from './publicLanding.jsx';
 
 export async function createApp(projectRoot = process.cwd()) {
   const app = express();
@@ -51,7 +52,7 @@ export async function createApp(projectRoot = process.cwd()) {
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
       const indexable = settings.indexable && req.query.app !== 'android' && req.query.platform !== 'apk';
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
-        .type('html').send(renderSeoHead(html, settings, indexable));
+        .type('html').send(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie));
     } catch (error) {
       next(error);
     }

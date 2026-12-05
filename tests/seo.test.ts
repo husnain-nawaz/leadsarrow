@@ -70,7 +70,10 @@ test('published settings control the homepage, crawler files and native app entr
   assert.match(html, /rel="canonical" href="https:\/\/example\.test\/"/);
   assert.match(html, /property="og:image" content="https:\/\/example\.test\/share.png"/);
   assert.match(html, /name="google-site-verification" content="google-test_token"/);
-  assert.match(html, /<h1[^>]*>LeadsArrow B2B Lead Finder/);
+  assert.match(html, /id="public-landing"/);
+  assert.match(html, /<h1[^>]*>The High-Velocity B2B Intelligence Engine/);
+  assert.match(html, /href="#pricing"/);
+  assert.doesNotMatch(html, /Plans and daily credits/i);
   const schema = JSON.parse(html.match(/<script type="application\/ld\+json">(.+?)<\/script>/)![1]);
   assert.deepEqual(schema['@graph'].map((entity: { '@type': string }) => entity['@type']), ['Organization', 'WebSite']);
   const sitemap = await get('/sitemap.xml');

@@ -53,7 +53,6 @@ import {
 import { fetchLeads } from '../../store/leadsSlice.js';
 import { fetchSavedLists } from '../../store/savedListsSlice.js';
 import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
-import * as XLSX from 'xlsx';
 import AdminOverview from './AdminOverview.jsx';
 import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 
@@ -639,8 +638,9 @@ export default function SuperadminPanel({ onBack }) {
     const isExcel = file.name.endsWith('.xlsx') || file.name.endsWith('.xls');
     if (isExcel) {
       const reader = new FileReader();
-      reader.onload = (event) => {
+      reader.onload = async (event) => {
         try {
+          const XLSX = await import('xlsx');
           const data = new Uint8Array(event.target?.result);
           const workbook = XLSX.read(data, { type: 'array' });
           const firstSheetName = workbook.SheetNames[0];
