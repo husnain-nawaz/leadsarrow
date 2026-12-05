@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { CreditCard, Database, DollarSign, Users, Zap } from 'lucide-react';
+import { ActivityChart, VolumeChart } from './OverviewCharts.jsx';
 import { fetchAdminStatsApi } from '../../services/api.js';
 
 const number = new Intl.NumberFormat();
@@ -70,12 +71,6 @@ export default function AdminOverview({ refresh }) {
   const stats = activity.data;
   const volume = cluster.data;
   const days = stats?.days || [];
-  const peakLogins = Math.max(1, ...days.map(day => day.logins));
-  const nodes = [
-    ['DB1 leads', 'db1'], ['DB2 leads', 'db2'], ['DB3 leads', 'db3'], ['DB4 leads', 'db4'],
-    ['Private custom leads (DB4)', 'db4Custom']
-  ];
-
   return (
     <div className="space-y-5">
       <header className="space-y-1">
@@ -96,37 +91,36 @@ export default function AdminOverview({ refresh }) {
           <h3 className="font-display text-base font-bold">Customer activity</h3>
           <p className={`mt-1 ${muted}`}>Last 7 days by database date. Payments include completed USD purchases.</p>
           {stats && (
-            <div className="mt-4 overflow-x-auto">
-              <table className="w-full text-right text-sm tabular-nums">
-                <thead className="text-xs text-slate-500 dark:text-slate-400">
-                  <tr>
-                    {['Day', 'New accounts', 'Sign-ins', 'Unique customers signed in', 'Payments'].map(label => (
-                      <th scope="col" key={label} className="px-2 pb-2 align-bottom first:pl-0 first:text-left last:pr-0">{label}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {days.map(day => (
-                    <tr key={day.day} className="border-t border-slate-100 dark:border-slate-800">
-                      <th scope="row" className="whitespace-nowrap py-2.5 pr-2 text-left font-medium">
-                        <time dateTime={day.day}>{shortDate.format(new Date(day.day + 'T00:00:00Z'))}</time>
-                      </th>
-                      <td className="px-2">{number.format(day.signups)}</td>
-                      <td className="px-2">
-                        <div className="flex items-center justify-end gap-2">
-                          <span aria-hidden="true" className="hidden h-1.5 w-12 overflow-hidden rounded-full bg-slate-100 dark:bg-slate-800 sm:block">
-                            <span className="block h-full rounded-full bg-orange-500" style={{ width: `${100 * day.logins / peakLogins}%` }} />
-                          </span>
-                          {number.format(day.logins)}
-                        </div>
-                      </td>
-                      <td className="px-2">{number.format(day.customersSignedIn)}</td>
-                      <td className="pl-2">{money.format(day.paymentsUsd)}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
+            <>
+              <ActivityChart days={days} />
+              <details className="mt-5 border-t border-slate-200 pt-3 dark:border-slate-800">
+                <summary className="cursor-pointer text-sm font-semibold">Daily data</summary>
+                <div className="mt-3 overflow-x-auto">
+                  <table className="w-full text-right text-sm tabular-nums">
+                    <thead className="text-xs text-slate-500 dark:text-slate-400">
+                      <tr>
+                        {['Day', 'New accounts', 'Sign-ins', 'Unique customers signed in', 'Payments'].map(label => (
+                          <th scope="col" key={label} className="px-2 pb-2 align-bottom first:pl-0 first:text-left last:pr-0">{label}</th>
+                        ))}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {days.map(day => (
+                        <tr key={day.day} className="border-t border-slate-100 dark:border-slate-800">
+                          <th scope="row" className="whitespace-nowrap py-2.5 pr-2 text-left font-medium">
+                            <time dateTime={day.day}>{shortDate.format(new Date(day.day + 'T00:00:00Z'))}</time>
+                          </th>
+                          <td className="px-2">{number.format(day.signups)}</td>
+                          <td className="px-2">{number.format(day.logins)}</td>
+                          <td className="px-2">{number.format(day.customersSignedIn)}</td>
+                          <td className="pl-2">{money.format(day.paymentsUsd)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </details>
+            </>
           )}
         </section>
         <section className={panel}>
@@ -135,18 +129,7 @@ export default function AdminOverview({ refresh }) {
             <UpdateStatus timestamp={volume?.countedAt} failed={cluster.failed} cadence="Counts refresh every minute" />
           </div>
           {volume ? (
-            <dl className="mt-4 space-y-2 text-sm tabular-nums">
-              <div className="mb-3 border-b border-slate-200 pb-3 dark:border-slate-800">
-                <dt className={muted}>Lead records across DB1–DB4</dt>
-                <dd className="mt-1 font-display text-xl font-bold">{volume.totalDatabaseLeads == null ? 'Total unavailable' : number.format(volume.totalDatabaseLeads)}</dd>
-              </div>
-              {nodes.map(([label, key]) => (
-                <div className="flex justify-between gap-2" key={key}>
-                  <dt>{label}</dt>
-                  <dd className="font-semibold">{volume.clusterNodes[key] == null ? 'Unavailable' : number.format(volume.clusterNodes[key])}</dd>
-                </div>
-              ))}
-            </dl>
+            <VolumeChart volume={volume} />
           ) : <p role="status" className={`mt-3 ${muted}`}>{cluster.failed ? 'Database counts are unavailable.' : 'Counting database records…'}</p>}
         </section>
       </div>
