@@ -42,10 +42,8 @@
       })();
     </script>
     <style>
-      .workspace-entry #public-landing, #workspace-loading, #startup-error { display: none }
-      .workspace-entry #workspace-loading, .startup-failed #startup-error { display: block }
-      .startup-failed #workspace-loading { display: none }
-      #workspace-loading { padding: 2rem; text-align: center }
+      .workspace-entry #public-landing, #startup-error { display: none }
+      .startup-failed #startup-error { display: block }
       #startup-error { position: fixed; bottom: 0; left: 0; z-index: 100; margin: 1rem; padding: .75rem 1rem; border: 1px solid #ea580c; border-radius: .5rem; background: Canvas; color: CanvasText }
       #startup-error a { text-decoration: underline }
     </style>
@@ -56,15 +54,20 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Public+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <script type="module" blocking="render" src="/src/main.tsx"></script>
   </head>
   <body class="bg-slate-50 dark:bg-slate-900 text-slate-900 dark:text-slate-100 antialiased selection:bg-orange-600 selection:text-white">
+    <script>
+      // Guests already have their real landing page in the HTML.
+      if (!document.documentElement.classList.contains('workspace-entry')) {
+        document.querySelector('script[type="module"][blocking]')?.removeAttribute('blocking');
+      }
+    </script>
     <div id="root">
       <!-- public-landing -->
       <!-- /public-landing -->
-      <p id="workspace-loading" role="status">Loading LeadsArrow…</p>
       <noscript><p>Enable JavaScript to sign in and use the lead finder.</p></noscript>
       <p id="startup-error" role="alert">LeadsArrow could not finish loading. <a href="" onclick="location.reload(); return false">Reload page</a></p>
     </div>
-    <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

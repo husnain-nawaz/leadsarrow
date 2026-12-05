@@ -1,4 +1,5 @@
 import React from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
@@ -46,8 +47,16 @@ class ErrorBoundary extends React.Component {
   }
 }
 
-createRoot(document.getElementById('root')!).render(
+const root = createRoot(document.getElementById('root')!);
+const app = (
   <ErrorBoundary>
     <App />
   </ErrorBoundary>
 );
+
+if (document.documentElement.classList.contains('workspace-entry')) {
+  // Commit the selected screen before the entry module releases the first paint.
+  flushSync(() => root.render(app));
+} else {
+  root.render(app);
+}

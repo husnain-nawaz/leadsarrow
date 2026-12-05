@@ -60,6 +60,8 @@ test('published settings control the homepage, crawler files and native app entr
   const html = await (await get('/')).text();
   const entry = html.match(/<script[^>]*src="(\/assets\/[^"]+)"/);
   assert(entry);
+  assert.match(entry[0], /blocking="render"/);
+  assert.doesNotMatch(html, /workspace-loading|Loading LeadsArrow/i);
   const asset = await get(entry[1]);
   assert.equal(asset.status, 200);
   assert.match(asset.headers.get('content-type') ?? '', /javascript/);
