@@ -1,9 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { DASHBOARD_PERMISSIONS, isDatabaseSuperadmin } from '../../data/access.js';
 import AccessConfirmationModal from '../modals/AccessConfirmationModal.jsx';
-import AccountPowersModal from '../modals/AccountPowersModal.jsx';
+import AccountRoleModal from '../modals/AccountRoleModal.jsx';
 import CreateAccountButton from '../modals/CreateAccountButton.jsx';
-import { assignRole, deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
+import { deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
 
 const panel = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950';
 const input = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900';
@@ -15,8 +15,7 @@ export default function RolesPanel() {
   const [data, setData] = useState(null);
   const [view, setView] = useState('roles');
   const [roleForm, setRoleForm] = useState(null);
-  const [assignment, setAssignment] = useState(null);
-  const [powerAccount, setPowerAccount] = useState(null);
+  const [roleAccount, setRoleAccount] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState('all');
@@ -56,7 +55,6 @@ export default function RolesPanel() {
 
   function openView(nextView) {
     setView(nextView);
-    setAssignment(null);
     setError('');
     setNotice('');
   }
@@ -227,60 +225,24 @@ export default function RolesPanel() {
                   </p>
                 </div>
                 {!isDatabaseSuperadmin(member) && (
-                  <div className="flex flex-wrap gap-2">
-                    <button type="button" className={secondary} disabled={pending}
-                      onClick={() => setPowerAccount(member)}>Manage powers</button>
-                    {assignment?.userId !== member.id && (
-                      <button type="button" className={secondary} disabled={pending || !roles.length}
-                        onClick={() => setAssignment({ userId: member.id, roleId: member.roleId ?? '' })}>Assign role</button>
-                    )}
-                  </div>
+                  <button type="button" className={secondary} disabled={pending}
+                    onClick={() => setRoleAccount(member)}>Manage powers</button>
                 )}
               </div>
-              {assignment?.userId === member.id && (
-                <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
-                  event.preventDefault();
-                  const roleId = assignment.roleId || null;
-                  const role = rolesById.get(roleId);
-                  const previous = rolesById.get(member.roleId);
-                  setError('');
-                  setConfirmation({
-                    title: role ? 'Assign this role?' : 'Remove the assigned role?',
-                    description: role
-                      ? `${member.name} will inherit permissions from ${role.name}.`
-                      : `${member.name} will lose the permissions they inherit from ${previous?.name ?? 'their current role'}.`,
-                    confirmLabel: role ? 'Assign role' : 'Remove role',
-                    operation: () => assignRole(member.id, roleId),
-                    notice: role ? 'Role assigned.' : 'Role removed.',
-                    onSuccess: () => {
-                      setAssignment(null);
-                      setData((current) => ({
-                        ...current,
-                        users: current.users.map((user) => user.id === member.id ? { ...user, roleId } : user)
-                      }));
-                    }
-                  });
-                }}>
-                  <label className="block min-w-56 text-sm">
-                    Role for {member.name}
-                    <select className={input} value={assignment.roleId} disabled={pending}
-                      onChange={(event) => setAssignment({ ...assignment, roleId: event.target.value })}>
-                      <option value="">No assigned role</option>
-                      {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-                    </select>
-                  </label>
-                  <button className={primary} disabled={pending || assignment.roleId === (member.roleId ?? '')}>Save assignment</button>
-                  <button type="button" className={secondary} disabled={pending} onClick={() => setAssignment(null)}>Cancel</button>
-                </form>
-              )}
             </li>
           ))}
         </ul>}
         {!members.length && <p className="text-sm text-slate-500">No matching accounts.</p>}
       </>}
-      {powerAccount && <AccountPowersModal account={powerAccount} onClose={() => setPowerAccount(null)} onSaved={() => {
-        setPowerAccount(null);
-        setNotice('Account permissions updated.');
+      {roleAccount && <AccountRoleModal account={roleAccount} onClose={() => setRoleAccount(null)} onSaved={(roleId) => {
+        setData((current) => ({
+          ...current,
+          users: current.users.map((member) => member.id === roleAccount.id ? { ...member, roleId } : member)
+        }));
+        setRoleAccount(null);
+        setError('');
+        setNotice(roleId ? 'Role assigned.' : 'Role removed.');
+        setReload((value) => value + 1);
       }} />}
       {confirmation && <AccessConfirmationModal
         title={confirmation.title}

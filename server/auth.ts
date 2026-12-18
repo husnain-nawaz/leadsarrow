@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isDatabaseSuperadmin, hasDashboardPermission } from '../src/data/access.js';
-import { getDashboardAccess } from './accessStore.ts';
+import { getDashboardRole } from './accessStore.ts';
 import { verifyFirebaseGoogleIdentity } from './firebaseIdentity.ts';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
@@ -462,8 +462,8 @@ export async function upgradeUserPlan(userIdOrEmail: string, targetPlanId: strin
 }
 
 async function withDashboardRole(user: ReturnType<typeof sanitizeUser>) {
-  const access = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardAccess(user.id);
-  return { ...user, dashboardRole: access?.role?.name ?? null, dashboardPermissions: access?.permissions ?? [] };
+  const role = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardRole(user.id);
+  return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
 }
 
 async function verifyJwtToken(token: string) {

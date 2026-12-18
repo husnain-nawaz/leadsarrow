@@ -59,7 +59,7 @@ import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 import BlogAdmin from './BlogAdmin.jsx';
 import PagesAdmin from './PagesAdmin.jsx';
 import RolesPanel from './RolesPanel.jsx';
-import AccountPowersModal from '../modals/AccountPowersModal.jsx';
+import AccountRoleModal from '../modals/AccountRoleModal.jsx';
 import CreateAccountButton from '../modals/CreateAccountButton.jsx';
 import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
 import { hasDashboardPermission, isDatabaseSuperadmin } from '../../data/access.js';
@@ -139,7 +139,7 @@ export default function SuperadminPanel({ onBack }) {
   const [selectedPaymentFilter, setSelectedPaymentFilter] = useState('all');
   const [editingUserId, setEditingUserId] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
-  const [powerAccount, setPowerAccount] = useState(null);
+  const [roleAccount, setRoleAccount] = useState(null);
   const [editFormData, setEditFormData] = useState({ planId: 'free', creditsRemaining: 100, paymentStatus: 'free' });
   const [successBanner, setSuccessBanner] = useState(null);
 
@@ -1440,7 +1440,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                                   <>
                                     <button
                                       type="button"
-                                      onClick={() => setPowerAccount(u)}
+                                      onClick={() => setRoleAccount(u)}
                                       className="px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-md transition-colors cursor-pointer"
                                     >
                                       Manage powers
@@ -1501,9 +1501,9 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
               </div>
             </div>
 
-            {powerAccount && <AccountPowersModal account={powerAccount} onClose={() => setPowerAccount(null)} onSaved={() => {
-              setPowerAccount(null);
-              setSuccessBanner('Account permissions updated.');
+            {roleAccount && <AccountRoleModal account={roleAccount} onClose={() => setRoleAccount(null)} onSaved={(roleId) => {
+              setRoleAccount(null);
+              triggerSuccess(roleId ? 'Role assigned.' : 'Role removed.');
             }} />}
 
             {/* Customer Detailed Dossier & Purchase History Modal */}

@@ -20,7 +20,7 @@ import { createServer as createViteServer } from "vite";
 import path2 from "path";
 
 // server/auth.ts
-import { createHash as createHash3, randomUUID } from "node:crypto";
+import { createHash as createHash2, randomUUID } from "node:crypto";
 
 // src/data/access.js
 var DASHBOARD_PERMISSIONS = {
@@ -36,9 +36,6 @@ function isDatabaseSuperadmin(user) {
 function hasDashboardPermission(user, permission) {
   return Boolean(user && !user.isDeactivated && (isDatabaseSuperadmin(user) || permission && user.dashboardPermissions?.includes(permission)));
 }
-
-// server/accessStore.ts
-import { createHash } from "node:crypto";
 
 // server/dataSource.ts
 import "reflect-metadata";
@@ -543,12 +540,6 @@ async function initDatabaseSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await ds.query(`
-    CREATE TABLE IF NOT EXISTS account_dashboard_overrides (
-      user_id VARCHAR(64) NOT NULL PRIMARY KEY,
-      permissions JSON NOT NULL
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  await ds.query(`
     CREATE TABLE IF NOT EXISTS lead_search_changes (
       lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
       revision CHAR(36) NOT NULL,
@@ -578,33 +569,13 @@ function dashboardPermissions(value) {
   }
   return [];
 }
-var permissionKeys = Object.keys(DASHBOARD_PERMISSIONS);
-function readOverrides(value) {
-  try {
-    const parsed = typeof value === "string" ? JSON.parse(value) : value;
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return Object.fromEntries(permissionKeys.filter((key) => typeof parsed[key] === "boolean").map((key) => [key, parsed[key]]));
-  } catch {
-    return {};
-  }
-}
-async function getDashboardAccess(userId, manager) {
-  const db = manager ?? (await getDataSource()).manager;
+async function getDashboardRole(userId) {
+  const db = await getDataSource();
   const [row] = await db.query(`
-    SELECT r.id, r.name, r.permissions,
-           (SELECT permissions FROM account_dashboard_overrides WHERE user_id = ?) AS overrides
-    FROM (SELECT 1) AS account
-    LEFT JOIN account_roles a ON a.user_id = ?
-    LEFT JOIN dashboard_roles r ON r.id = a.role_id
-    ${manager ? "FOR UPDATE" : ""}
-  `, [userId, userId]);
-  const rolePermissions = dashboardPermissions(row?.permissions);
-  const inherited = permissionKeys.filter((key) => rolePermissions.includes(key));
-  const overrides = readOverrides(row?.overrides);
-  const permissions = permissionKeys.filter((key) => overrides[key] ?? inherited.includes(key));
-  const role = row?.id ? { id: row.id, name: row.name } : null;
-  const revision = createHash("sha256").update(JSON.stringify([role?.id ?? null, inherited, overrides])).digest("hex");
-  return { role, inherited, overrides, permissions, revision };
+    SELECT r.name, r.permissions FROM account_roles a
+    JOIN dashboard_roles r ON r.id = a.role_id WHERE a.user_id = ?
+  `, [userId]);
+  return row ? { name: row.name, permissions: dashboardPermissions(row.permissions) } : null;
 }
 
 // server/firebaseIdentity.ts
@@ -650,10 +621,10 @@ import jwt2 from "jsonwebtoken";
 import bcrypt from "bcryptjs";
 
 // server/sessionSigningKey.ts
-import { createHash as createHash2, randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 var configuredKey = process.env.JWT_SECRET;
 var retiredKeyHash = "609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606";
-var environmentKey = configuredKey && configuredKey !== "your_jwt_secret_key_here" && createHash2("sha256").update(configuredKey).digest("hex") !== retiredKeyHash ? configuredKey : void 0;
+var environmentKey = configuredKey && configuredKey !== "your_jwt_secret_key_here" && createHash("sha256").update(configuredKey).digest("hex") !== retiredKeyHash ? configuredKey : void 0;
 var storedKey;
 async function readOrCreateSigningKey() {
   const db = await getDataSource();
@@ -686,7 +657,7 @@ async function getSessionSigningKey() {
 }
 
 // server/auth.ts
-var isRetiredDemoPassword = (password) => createHash3("sha256").update(password).digest("hex") === "ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2";
+var isRetiredDemoPassword = (password) => createHash2("sha256").update(password).digest("hex") === "ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2";
 var AUTH_VERSION = 2;
 var PLAN_LIMITS = {
   free: { name: "Free Starter", limit: 100, price: 0, status: "free" },
@@ -1074,8 +1045,8 @@ async function upgradeUserPlan(userIdOrEmail, targetPlanId) {
   };
 }
 async function withDashboardRole(user) {
-  const access = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardAccess(user.id);
-  return { ...user, dashboardRole: access?.role?.name ?? null, dashboardPermissions: access?.permissions ?? [] };
+  const role = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardRole(user.id);
+  return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
 }
 async function verifyJwtToken(token) {
   const signingKey = await getSessionSigningKey();
@@ -2144,7 +2115,7 @@ function shardsToIndex() {
 }
 
 // server/leadSearchSync.ts
-import { createHash as createHash4, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 async function queueLeadIndexChanges(manager, ids) {
   if (!leadSearchConfigured() || !ids.length || !shardsToIndex().includes(4)) return;
   const revision = randomUUID2();
@@ -2158,7 +2129,7 @@ async function queueLeadIndexChanges(manager, ids) {
 async function withIndexLock(run) {
   const db = await getDataSource();
   const runner = db.createQueryRunner();
-  const key = "lead_search_" + createHash4("sha256").update(leadSearchAlias()).digest("hex").slice(0, 32);
+  const key = "lead_search_" + createHash3("sha256").update(leadSearchAlias()).digest("hex").slice(0, 32);
   try {
     await runner.connect();
     const [row] = await runner.query("SELECT GET_LOCK(?, 0) AS acquired", [key]);
@@ -4871,14 +4842,12 @@ function roleInput(body) {
   if (name.toLowerCase().replace(/[^a-z0-9]/g, "") === "superadmin") {
     throw new AccessError(400, "Superadmin is reserved for database-managed accounts.");
   }
-  return { name, permissions: JSON.stringify(validatePermissions(body?.permissions)) };
-}
-function validatePermissions(input) {
+  const input = body?.permissions;
   const permissions = dashboardPermissions(input);
   if (!Array.isArray(input) || permissions.length !== input.length) {
     throw new AccessError(400, "Select valid dashboard permissions.");
   }
-  return [...new Set(permissions)];
+  return { name, permissions: JSON.stringify([...new Set(permissions)]) };
 }
 async function checkRole(manager, roleId) {
   if (roleId === null) return null;
@@ -4951,45 +4920,28 @@ rolesRouter.delete("/:id", action(async (req) => {
   });
   return { success: true };
 }));
-rolesRouter.put("/accounts/:id", action(async (req) => {
-  const db = await getDataSource();
-  await db.transaction(async (manager) => assignRole(manager, await checkAccount(manager, req.params.id, true), req.body?.roleId));
-  return { success: true };
-}));
-rolesRouter.get("/accounts/:id/powers", action(async (req) => {
+rolesRouter.get("/accounts/:id", action(async (req) => {
   const db = await getDataSource();
   const account = await checkAccount(db.manager, req.params.id);
-  return getDashboardAccess(account.id);
-}, { failure: "Could not load account permissions. Try again." }));
-rolesRouter.put("/accounts/:id/powers", action(async (req) => {
-  const permissions = validatePermissions(req.body?.permissions);
-  const revision = req.body?.revision;
-  if (typeof revision !== "string" || !/^[0-9a-f]{64}$/.test(revision)) {
-    throw new AccessError(400, "Reload account permissions before saving.");
-  }
+  const roles = await db.query(`
+    SELECT r.id, r.name, a.role_id AS assignedRoleId
+    FROM dashboard_roles r
+    LEFT JOIN account_roles a ON a.role_id = r.id AND a.user_id = ?
+    ORDER BY r.name
+  `, [account.id]);
+  return { roleId: roles.find((role) => role.assignedRoleId)?.assignedRoleId ?? null, roles: roles.map(({ id, name }) => ({ id, name })) };
+}, { failure: "Could not load roles for this account. Try again." }));
+rolesRouter.put("/accounts/:id", action(async (req) => {
   const db = await getDataSource();
   await db.transaction(async (manager) => {
     const account = await checkAccount(manager, req.params.id, true);
-    const current = await getDashboardAccess(account.id, manager);
-    if (current.revision !== revision) {
-      throw new AccessError(409, "This account\u2019s permissions changed. Reload them before confirming.");
+    if (req.body?.currentRoleId !== void 0) {
+      const [current] = await manager.query("SELECT role_id FROM account_roles WHERE user_id = ?", [account.id]);
+      if (req.body.currentRoleId !== (current?.role_id ?? null)) {
+        throw new AccessError(409, "This account\u2019s role changed. Review the current role before saving.");
+      }
     }
-    const overrides = { ...current.overrides };
-    for (const key of permissionKeys) {
-      const enabled = permissions.includes(key);
-      if (enabled === current.permissions.includes(key)) continue;
-      if (enabled === current.inherited.includes(key)) delete overrides[key];
-      else overrides[key] = enabled;
-    }
-    if (!Object.keys(overrides).length) {
-      await manager.query("DELETE FROM account_dashboard_overrides WHERE user_id = ?", [account.id]);
-    } else {
-      const encoded = JSON.stringify(overrides);
-      await manager.query(`
-        INSERT INTO account_dashboard_overrides (user_id, permissions) VALUES (?, ?)
-        ON DUPLICATE KEY UPDATE permissions = ?
-      `, [account.id, encoded, encoded]);
-    }
+    await assignRole(manager, account, req.body?.roleId);
   });
   return { success: true };
 }));

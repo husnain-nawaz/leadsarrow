@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { Router, type Request, type Response } from 'express';
 import { QueryFailedError, type EntityManager } from 'typeorm';
 import { isDatabaseSuperadmin } from '../../src/data/access.js';
-import { dashboardPermissions, getDashboardAccess, permissionKeys } from '../accessStore.ts';
+import { dashboardPermissions } from '../accessStore.ts';
 import { isRetiredDemoPassword, requireSuperAdminMiddleware } from '../auth.ts';
 import { getDataSource } from '../dataSource.ts';
 import { User } from '../entities/User.ts';
@@ -45,15 +45,12 @@ function roleInput(body: Request['body']) {
   if (name.toLowerCase().replace(/[^a-z0-9]/g, '') === 'superadmin') {
     throw new AccessError(400, 'Superadmin is reserved for database-managed accounts.');
   }
-  return { name, permissions: JSON.stringify(validatePermissions(body?.permissions)) };
-}
-
-function validatePermissions(input: unknown) {
+  const input = body?.permissions;
   const permissions = dashboardPermissions(input);
   if (!Array.isArray(input) || permissions.length !== input.length) {
     throw new AccessError(400, 'Select valid dashboard permissions.');
   }
-  return [...new Set(permissions)];
+  return { name, permissions: JSON.stringify([...new Set(permissions)]) };
 }
 
 async function checkRole(manager: EntityManager, roleId: unknown) {
@@ -137,50 +134,29 @@ rolesRouter.delete('/:id', action(async (req) => {
   return { success: true };
 }));
 
-rolesRouter.put('/accounts/:id', action(async (req) => {
-  const db = await getDataSource();
-  await db.transaction(async (manager) => assignRole(manager, await checkAccount(manager, req.params.id, true), req.body?.roleId));
-  return { success: true };
-}));
-
-rolesRouter.get('/accounts/:id/powers', action(async (req) => {
+rolesRouter.get('/accounts/:id', action(async (req) => {
   const db = await getDataSource();
   const account = await checkAccount(db.manager, req.params.id);
-  return getDashboardAccess(account.id);
-}, { failure: 'Could not load account permissions. Try again.' }));
+  const roles: { id: string; name: string; assignedRoleId: string | null }[] = await db.query(`
+    SELECT r.id, r.name, a.role_id AS assignedRoleId
+    FROM dashboard_roles r
+    LEFT JOIN account_roles a ON a.role_id = r.id AND a.user_id = ?
+    ORDER BY r.name
+  `, [account.id]);
+  return { roleId: roles.find((role) => role.assignedRoleId)?.assignedRoleId ?? null, roles: roles.map(({ id, name }) => ({ id, name })) };
+}, { failure: 'Could not load roles for this account. Try again.' }));
 
-rolesRouter.put('/accounts/:id/powers', action(async (req) => {
-  const permissions = validatePermissions(req.body?.permissions);
-  const revision = req.body?.revision;
-  if (typeof revision !== 'string' || !/^[0-9a-f]{64}$/.test(revision)) {
-    throw new AccessError(400, 'Reload account permissions before saving.');
-  }
-
+rolesRouter.put('/accounts/:id', action(async (req) => {
   const db = await getDataSource();
   await db.transaction(async (manager) => {
     const account = await checkAccount(manager, req.params.id, true);
-    const current = await getDashboardAccess(account.id, manager);
-    if (current.revision !== revision) {
-      throw new AccessError(409, 'This account’s permissions changed. Reload them before confirming.');
+    if (req.body?.currentRoleId !== undefined) {
+      const [current] = await manager.query('SELECT role_id FROM account_roles WHERE user_id = ?', [account.id]);
+      if (req.body.currentRoleId !== (current?.role_id ?? null)) {
+        throw new AccessError(409, 'This account’s role changed. Review the current role before saving.');
+      }
     }
-
-    const overrides = { ...current.overrides };
-    for (const key of permissionKeys) {
-      const enabled = permissions.includes(key);
-      if (enabled === current.permissions.includes(key)) continue;
-      if (enabled === current.inherited.includes(key)) delete overrides[key];
-      else overrides[key] = enabled;
-    }
-
-    if (!Object.keys(overrides).length) {
-      await manager.query('DELETE FROM account_dashboard_overrides WHERE user_id = ?', [account.id]);
-    } else {
-      const encoded = JSON.stringify(overrides);
-      await manager.query(`
-        INSERT INTO account_dashboard_overrides (user_id, permissions) VALUES (?, ?)
-        ON DUPLICATE KEY UPDATE permissions = ?
-      `, [account.id, encoded, encoded]);
-    }
+    await assignRole(manager, account, req.body?.roleId);
   });
   return { success: true };
 }));
