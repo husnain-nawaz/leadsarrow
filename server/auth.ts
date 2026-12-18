@@ -1,21 +1,17 @@
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isDatabaseSuperadmin, hasDashboardPermission } from '../src/data/access.js';
 import { getDashboardRole } from './accessStore.ts';
 import { verifyFirebaseGoogleIdentity } from './firebaseIdentity.ts';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { getDataSource } from './dataSource.ts';
+import { getSessionSigningKey } from './sessionSigningKey.ts';
 import { User } from './entities/User.ts';
 import { UserPurchase } from './entities/UserPurchase.ts';
 import { UserLogin } from './entities/UserLogin.ts';
 
-const configuredSecret = process.env.JWT_SECRET;
-const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
-// Retire the signing key and password previously shipped with the demo.
-const JWT_SECRET = configuredSecret && sha256(configuredSecret) !== '609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606'
-  ? configuredSecret : randomBytes(32).toString('hex');
 export const isRetiredDemoPassword = (password: string) =>
-  sha256(password) === 'ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2';
+  createHash('sha256').update(password).digest('hex') === 'ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2';
 const AUTH_VERSION = 2;
 
 export const PLAN_LIMITS: Record<string, { name: string; limit: number; price: number; status: string }> = {
@@ -105,7 +101,7 @@ export async function runGlobalDailyCreditReplenishmentSweep() {
   }
 }
 
-export function issueJwtToken(user: any, rememberMe = true) {
+export async function issueJwtToken(user: any, rememberMe = true) {
   const expiresIn = rememberMe ? '30d' : '24h';
   const isSuper = isDatabaseSuperadmin(user);
   return jwt.sign(
@@ -122,7 +118,7 @@ export function issueJwtToken(user: any, rememberMe = true) {
       dailyCreditsLimit: user.daily_credits_limit ?? user.dailyCreditsLimit ?? 100,
       authProvider: user.auth_provider || user.authProvider || 'jwt'
     },
-    JWT_SECRET,
+    await getSessionSigningKey(),
     { expiresIn }
   );
 }
@@ -290,7 +286,7 @@ export async function registerJwtUser({ name, email, password, company, remember
 
   const fullUser = await getUserWithHistory(id);
   if (req) await recordLoginSession(id, req);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
 
   return {
     user: fullUser,
@@ -324,7 +320,7 @@ export async function loginJwtUser({ email, password, rememberMe = true }: any, 
 
   if (req) await recordLoginSession(user.id, req);
   const fullUser = await getUserWithHistory(user.id);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
 
   return {
     user: fullUser,
@@ -393,7 +389,7 @@ export async function loginOrSyncGoogleUser({ idToken, rememberMe = true }: any,
 
   if (req) await recordLoginSession(userId, req);
   const fullUser = await getUserWithHistory(userId);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
 
   return {
     user: fullUser,
@@ -456,7 +452,7 @@ export async function upgradeUserPlan(userIdOrEmail: string, targetPlanId: strin
   }
 
   const updated = await getUserWithHistory(user.id);
-  const token = issueJwtToken(updated, true);
+  const token = await issueJwtToken(updated, true);
   return {
     user: updated,
     token,
@@ -466,68 +462,62 @@ export async function upgradeUserPlan(userIdOrEmail: string, targetPlanId: strin
 }
 
 async function withDashboardRole(user: ReturnType<typeof sanitizeUser>) {
-  let role = null;
-  if (!user.isSuperAdmin && !user.isDeactivated) {
-    try {
-      role = await getDashboardRole(user.id);
-    } catch (error) {
-      console.error('Unable to read dashboard role:', error instanceof Error ? error.message : error);
-    }
-  }
+  const role = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardRole(user.id);
   return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
 }
 
-export async function verifyJwtTokenAsync(token: string) {
+async function verifyJwtToken(token: string) {
+  const signingKey = await getSessionSigningKey();
+  let decoded;
   try {
-    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
-    if (typeof decoded === 'string' || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== 'string') return null;
-    const ds = await getDataSource();
-    const userRepo = ds.getRepository(User);
+    decoded = jwt.verify(token, signingKey, { algorithms: ['HS256'] });
+  } catch (error) {
+    if (error instanceof jwt.JsonWebTokenError) return null;
+    throw error;
+  }
+  if (typeof decoded === 'string' || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== 'string') return null;
 
-    const user = await userRepo.findOne({
-      where: { id: decoded.sub }
-    });
+  const ds = await getDataSource();
+  const user = await ds.getRepository(User).findOneBy({ id: decoded.sub });
+  if (!user) return null;
+  if (user.isDeactivated) return sanitizeUser(user);
 
-    if (user) {
-      if (user.isDeactivated) {
-        return sanitizeUser(user);
-      }
-      await checkAndReplenishDailyCredits(user);
-      return withDashboardRole(sanitizeUser(user));
+  await checkAndReplenishDailyCredits(user);
+  return withDashboardRole(sanitizeUser(user));
+}
+
+export function invalidSessionResponse(res: any) {
+  return res.set('Cache-Control', 'no-store').status(401).json({
+    code: 'SESSION_INVALID',
+    error: 'Invalid or expired session. Please sign in again.'
+  });
+}
+
+export async function optionalAuthMiddleware(req: any, res: any, next: any) {
+  if (req.user === undefined) {
+    const authHeader = req.headers.authorization;
+    try {
+      req.user = authHeader?.startsWith('Bearer ') ? await verifyJwtToken(authHeader.slice(7)) : null;
+    } catch (error) {
+      console.error('[Session verification]', (error as { code?: string })?.code ?? 'Unavailable');
+      return res.set('Cache-Control', 'no-store').status(503)
+        .json({ error: 'Session verification is temporarily unavailable. Please try again.' });
     }
-    return null;
-  } catch {
-    return null;
   }
+  return next();
 }
 
-export async function optionalAuthMiddleware(req: any, _res: any, next: any) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith('Bearer ')) {
-    const token = authHeader.slice(7);
-    req.user = await verifyJwtTokenAsync(token);
-  }
-  next();
-}
-
-export async function requireJwtMiddleware(req: any, res: any, next: any) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
-  }
-  const token = authHeader.slice(7);
-  const user = req.user ?? await verifyJwtTokenAsync(token);
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
-  }
-  if (user.isDeactivated) {
-    return res.status(403).json({
-      error: 'Account is deactivated. Access to workspace tools is suspended. Please contact support@leadsarrow.io',
-      isDeactivated: true
-    });
-  }
-  req.user = user;
-  next();
+export function requireJwtMiddleware(req: any, res: any, next: any) {
+  return optionalAuthMiddleware(req, res, () => {
+    if (!req.user) return invalidSessionResponse(res);
+    if (req.user.isDeactivated) {
+      return res.status(403).json({
+        error: 'Account is deactivated. Access to workspace tools is suspended. Please contact support@leadsarrow.io',
+        isDeactivated: true
+      });
+    }
+    return next();
+  });
 }
 
 export function requireDashboardPermission(permission?: string) {
@@ -661,7 +651,7 @@ export async function updateSelfProfile(userId: string, data: { name?: string; c
   }
 
   const updatedUser = await getUserWithHistory(user.id);
-  const token = issueJwtToken(updatedUser, true);
+  const token = await issueJwtToken(updatedUser, true);
   return { user: updatedUser, token };
 }
 

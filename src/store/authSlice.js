@@ -55,7 +55,7 @@ export const refreshCurrentUserProfile = createAsyncThunk(
       }
       return null;
     } catch (err) {
-      if (err.status === 401 && getState().auth.token === tokenAtRequest) {
+      if (err.status === 401 && err.code === 'SESSION_INVALID' && tokenAtRequest && getState().auth.token === tokenAtRequest) {
         clearAuthSession();
         return { expiredSession: tokenAtRequest };
       }

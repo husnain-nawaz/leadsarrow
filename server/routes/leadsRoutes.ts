@@ -1,9 +1,7 @@
 import { Router } from 'express';
 import {
   requireJwtMiddleware,
-  optionalAuthMiddleware,
-  decrementUserCreditsInDb,
-  verifyJwtTokenAsync
+  decrementUserCreditsInDb
 } from '../auth.ts';
 import { getDataSource, getTertiaryDataSource } from '../dataSource.ts';
 import {
@@ -154,7 +152,7 @@ router.get('/landing-preview', async (req, res) => {
   }
 });
 
-router.get('/', optionalAuthMiddleware, async (req: any, res) => {
+router.get('/', async (req: any, res) => {
   const tStart = Date.now();
   try {
     const userId = req.user?.id ? String(req.user.id) : null;
@@ -172,14 +170,7 @@ router.get('/', optionalAuthMiddleware, async (req: any, res) => {
 router.post('/by-ids', async (req: any, res) => {
   try {
     const { ids } = req.body || {};
-    let userId = req.user?.id ? String(req.user.id) : null;
-    if (!userId && req.headers.authorization?.startsWith('Bearer ')) {
-      const token = req.headers.authorization.slice(7);
-      try {
-        const u = await verifyJwtTokenAsync(token);
-        if (u) userId = String(u.id);
-      } catch (_) {}
-    }
+    const userId = req.user?.id ? String(req.user.id) : null;
     const leads = await fetchLeadsByIds(ids || [], userId);
     res.json({ leads });
   } catch (err: any) {

@@ -21,7 +21,7 @@ The application reads Superadmin access from `users.is_super_admin` in MySQL. To
 
 In **Superadmin → Roles**, create a role and select the dashboard features it can access. Open **Accounts** to create a staff or member account or assign a role to an existing account. Staff see the dashboard sections granted by their role. Roles with no dashboard permissions are member roles.
 
-Set a strong, stable `JWT_SECRET` in the server environment to preserve sessions across restarts. If the app uses a custom Firebase project, set the server's `FIREBASE_PROJECT_ID` to the same project as the frontend. Existing sessions must sign in again after this upgrade. Accounts that still use the retired demo password need a password reset or verified Google sign-in.
+Keep the same `JWT_SECRET` in the server environment across deployments if one is configured. Without a configured key, the app generates and stores a shared signing key in the main MySQL database so restarts keep sessions valid. Sessions issued before the persistent key was first created may need a fresh sign-in. If the app uses a custom Firebase project, set the server's `FIREBASE_PROJECT_ID` to the same project as the frontend.
 
 ### Homepage SEO
 

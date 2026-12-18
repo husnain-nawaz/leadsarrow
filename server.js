@@ -20,7 +20,7 @@ import { createServer as createViteServer } from "vite";
 import path2 from "path";
 
 // server/auth.ts
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { createHash as createHash2, randomUUID } from "node:crypto";
 
 // src/data/access.js
 var DASHBOARD_PERMISSIONS = {
@@ -609,10 +609,45 @@ async function verifyFirebaseGoogleIdentity(token) {
 // server/auth.ts
 import jwt2 from "jsonwebtoken";
 import bcrypt from "bcryptjs";
-var configuredSecret = process.env.JWT_SECRET;
-var sha256 = (value) => createHash("sha256").update(value).digest("hex");
-var JWT_SECRET = configuredSecret && sha256(configuredSecret) !== "609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606" ? configuredSecret : randomBytes(32).toString("hex");
-var isRetiredDemoPassword = (password) => sha256(password) === "ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2";
+
+// server/sessionSigningKey.ts
+import { createHash, randomBytes } from "node:crypto";
+var configuredKey = process.env.JWT_SECRET;
+var retiredKeyHash = "609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606";
+var environmentKey = configuredKey && configuredKey !== "your_jwt_secret_key_here" && createHash("sha256").update(configuredKey).digest("hex") !== retiredKeyHash ? configuredKey : void 0;
+var storedKey;
+async function readOrCreateSigningKey() {
+  const db = await getDataSource();
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS auth_signing_keys (
+      id TINYINT UNSIGNED NOT NULL PRIMARY KEY,
+      signing_key BINARY(32) NOT NULL
+    ) ENGINE=InnoDB
+  `);
+  const selectKey = "SELECT signing_key FROM auth_signing_keys WHERE id = 1";
+  let [entry] = await db.query(selectKey);
+  if (!entry) {
+    await db.query(`
+      INSERT INTO auth_signing_keys (id, signing_key) VALUES (1, ?)
+      ON DUPLICATE KEY UPDATE id = id
+    `, [randomBytes(32)]);
+    [entry] = await db.query(selectKey);
+  }
+  const key = entry?.signing_key;
+  if (!Buffer.isBuffer(key) || key.length !== 32) throw new Error("Signing key could not be loaded.");
+  return key;
+}
+async function getSessionSigningKey() {
+  if (environmentKey) return environmentKey;
+  storedKey ??= readOrCreateSigningKey().catch((error) => {
+    storedKey = void 0;
+    throw error;
+  });
+  return storedKey;
+}
+
+// server/auth.ts
+var isRetiredDemoPassword = (password) => createHash2("sha256").update(password).digest("hex") === "ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2";
 var AUTH_VERSION = 2;
 var PLAN_LIMITS = {
   free: { name: "Free Starter", limit: 100, price: 0, status: "free" },
@@ -685,7 +720,7 @@ async function runGlobalDailyCreditReplenishmentSweep() {
     console.error("[Daily Credit Sweep] Error running replenishment sweep:", err.message);
   }
 }
-function issueJwtToken(user, rememberMe = true) {
+async function issueJwtToken(user, rememberMe = true) {
   const expiresIn = rememberMe ? "30d" : "24h";
   const isSuper = isDatabaseSuperadmin(user);
   return jwt2.sign(
@@ -702,7 +737,7 @@ function issueJwtToken(user, rememberMe = true) {
       dailyCreditsLimit: user.daily_credits_limit ?? user.dailyCreditsLimit ?? 100,
       authProvider: user.auth_provider || user.authProvider || "jwt"
     },
-    JWT_SECRET,
+    await getSessionSigningKey(),
     { expiresIn }
   );
 }
@@ -848,7 +883,7 @@ async function registerJwtUser({ name, email, password, company, rememberMe = tr
   await userRepo.insert(newUser);
   const fullUser = await getUserWithHistory(id);
   if (req) await recordLoginSession(id, req);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
   return {
     user: fullUser,
     token,
@@ -875,7 +910,7 @@ async function loginJwtUser({ email, password, rememberMe = true }, req) {
   }
   if (req) await recordLoginSession(user.id, req);
   const fullUser = await getUserWithHistory(user.id);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
   return {
     user: fullUser,
     token,
@@ -937,7 +972,7 @@ async function loginOrSyncGoogleUser({ idToken, rememberMe = true }, req) {
   }
   if (req) await recordLoginSession(userId, req);
   const fullUser = await getUserWithHistory(userId);
-  const token = issueJwtToken(fullUser, rememberMe);
+  const token = await issueJwtToken(fullUser, rememberMe);
   return {
     user: fullUser,
     token,
@@ -991,7 +1026,7 @@ async function upgradeUserPlan(userIdOrEmail, targetPlanId) {
     await purchaseRepo.save(purchase);
   }
   const updated = await getUserWithHistory(user.id);
-  const token = issueJwtToken(updated, true);
+  const token = await issueJwtToken(updated, true);
   return {
     user: updated,
     token,
@@ -1000,63 +1035,55 @@ async function upgradeUserPlan(userIdOrEmail, targetPlanId) {
   };
 }
 async function withDashboardRole(user) {
-  let role = null;
-  if (!user.isSuperAdmin && !user.isDeactivated) {
-    try {
-      role = await getDashboardRole(user.id);
-    } catch (error) {
-      console.error("Unable to read dashboard role:", error instanceof Error ? error.message : error);
-    }
-  }
+  const role = user.isSuperAdmin || user.isDeactivated ? null : await getDashboardRole(user.id);
   return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
 }
-async function verifyJwtTokenAsync(token) {
+async function verifyJwtToken(token) {
+  const signingKey = await getSessionSigningKey();
+  let decoded;
   try {
-    const decoded = jwt2.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
-    if (typeof decoded === "string" || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== "string") return null;
-    const ds = await getDataSource();
-    const userRepo = ds.getRepository(User);
-    const user = await userRepo.findOne({
-      where: { id: decoded.sub }
-    });
-    if (user) {
-      if (user.isDeactivated) {
-        return sanitizeUser(user);
-      }
-      await checkAndReplenishDailyCredits(user);
-      return withDashboardRole(sanitizeUser(user));
+    decoded = jwt2.verify(token, signingKey, { algorithms: ["HS256"] });
+  } catch (error) {
+    if (error instanceof jwt2.JsonWebTokenError) return null;
+    throw error;
+  }
+  if (typeof decoded === "string" || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== "string") return null;
+  const ds = await getDataSource();
+  const user = await ds.getRepository(User).findOneBy({ id: decoded.sub });
+  if (!user) return null;
+  if (user.isDeactivated) return sanitizeUser(user);
+  await checkAndReplenishDailyCredits(user);
+  return withDashboardRole(sanitizeUser(user));
+}
+function invalidSessionResponse(res) {
+  return res.set("Cache-Control", "no-store").status(401).json({
+    code: "SESSION_INVALID",
+    error: "Invalid or expired session. Please sign in again."
+  });
+}
+async function optionalAuthMiddleware(req, res, next) {
+  if (req.user === void 0) {
+    const authHeader = req.headers.authorization;
+    try {
+      req.user = authHeader?.startsWith("Bearer ") ? await verifyJwtToken(authHeader.slice(7)) : null;
+    } catch (error) {
+      console.error("[Session verification]", error?.code ?? "Unavailable");
+      return res.set("Cache-Control", "no-store").status(503).json({ error: "Session verification is temporarily unavailable. Please try again." });
     }
-    return null;
-  } catch {
-    return null;
   }
+  return next();
 }
-async function optionalAuthMiddleware(req, _res, next) {
-  const authHeader = req.headers.authorization;
-  if (authHeader && authHeader.startsWith("Bearer ")) {
-    const token = authHeader.slice(7);
-    req.user = await verifyJwtTokenAsync(token);
-  }
-  next();
-}
-async function requireJwtMiddleware(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Authentication required. Please sign in." });
-  }
-  const token = authHeader.slice(7);
-  const user = req.user ?? await verifyJwtTokenAsync(token);
-  if (!user) {
-    return res.status(401).json({ error: "Invalid or expired session. Please sign in again." });
-  }
-  if (user.isDeactivated) {
-    return res.status(403).json({
-      error: "Account is deactivated. Access to workspace tools is suspended. Please contact support@leadsarrow.io",
-      isDeactivated: true
-    });
-  }
-  req.user = user;
-  next();
+function requireJwtMiddleware(req, res, next) {
+  return optionalAuthMiddleware(req, res, () => {
+    if (!req.user) return invalidSessionResponse(res);
+    if (req.user.isDeactivated) {
+      return res.status(403).json({
+        error: "Account is deactivated. Access to workspace tools is suspended. Please contact support@leadsarrow.io",
+        isDeactivated: true
+      });
+    }
+    return next();
+  });
 }
 function requireDashboardPermission(permission) {
   return (req, res, next) => requireJwtMiddleware(req, res, () => {
@@ -1157,7 +1184,7 @@ async function updateSelfProfile(userId, data) {
     await userRepo.update(user.id, updates);
   }
   const updatedUser = await getUserWithHistory(user.id);
-  const token = issueJwtToken(updatedUser, true);
+  const token = await issueJwtToken(updatedUser, true);
   return { user: updatedUser, token };
 }
 async function getAllUsersForAdmin() {
@@ -1290,11 +1317,9 @@ router.post("/google", async (req, res) => {
     res.status(400).json({ error: error.message || "Google authentication sync failed" });
   }
 });
-router.get("/me", optionalAuthMiddleware, (req, res) => {
-  if (!req.user) {
-    return res.status(401).json({ error: "Authentication required. Please sign in." });
-  }
-  res.json({ user: req.user });
+router.get("/me", (req, res) => {
+  if (!req.user) return invalidSessionResponse(res);
+  return res.set("Cache-Control", "no-store").json({ user: req.user });
 });
 router.put("/profile", requireJwtMiddleware, async (req, res) => {
   try {
@@ -2080,7 +2105,7 @@ function shardsToIndex() {
 }
 
 // server/leadSearchSync.ts
-import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
+import { createHash as createHash3, randomUUID as randomUUID2 } from "node:crypto";
 async function queueLeadIndexChanges(manager, ids) {
   if (!leadSearchConfigured() || !ids.length || !shardsToIndex().includes(4)) return;
   const revision = randomUUID2();
@@ -2094,7 +2119,7 @@ async function queueLeadIndexChanges(manager, ids) {
 async function withIndexLock(run) {
   const db = await getDataSource();
   const runner = db.createQueryRunner();
-  const key = "lead_search_" + createHash2("sha256").update(leadSearchAlias()).digest("hex").slice(0, 32);
+  const key = "lead_search_" + createHash3("sha256").update(leadSearchAlias()).digest("hex").slice(0, 32);
   try {
     await runner.connect();
     const [row] = await runner.query("SELECT GET_LOCK(?, 0) AS acquired", [key]);
@@ -3197,7 +3222,7 @@ router3.get("/landing-preview", async (req, res) => {
     res.status(500).json({ error: "Failed to fetch preview leads" });
   }
 });
-router3.get("/", optionalAuthMiddleware, async (req, res) => {
+router3.get("/", async (req, res) => {
   const tStart = Date.now();
   try {
     const userId = req.user?.id ? String(req.user.id) : null;
@@ -3214,15 +3239,7 @@ router3.get("/", optionalAuthMiddleware, async (req, res) => {
 router3.post("/by-ids", async (req, res) => {
   try {
     const { ids } = req.body || {};
-    let userId = req.user?.id ? String(req.user.id) : null;
-    if (!userId && req.headers.authorization?.startsWith("Bearer ")) {
-      const token = req.headers.authorization.slice(7);
-      try {
-        const u = await verifyJwtTokenAsync(token);
-        if (u) userId = String(u.id);
-      } catch (_) {
-      }
-    }
+    const userId = req.user?.id ? String(req.user.id) : null;
     const leads = await fetchLeadsByIds(ids || [], userId);
     res.json({ leads });
   } catch (err) {
@@ -5889,6 +5906,9 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3e3;
   try {
     await initDatabaseSchema();
+    void getSessionSigningKey().catch((error) => {
+      console.error("[Session startup]", error?.code ?? "Signing key unavailable");
+    });
     startLeadIndexSync();
     await runGlobalDailyCreditReplenishmentSweep();
     setInterval(() => {

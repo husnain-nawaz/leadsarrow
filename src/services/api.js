@@ -93,6 +93,7 @@ export async function apiRequest(url, options = {}) {
     }
     const error = new Error(data.error || `Request failed with status ${response.status}`);
     error.status = response.status;
+    error.code = data.code;
     throw error;
   }
   return data;
@@ -173,7 +174,7 @@ export async function fetchLeadsByIdsApi(ids) {
 }
 
 export async function fetchCurrentUserProfileApi() {
-  return apiRequest('/api/auth/me');
+  return apiRequest('/api/auth/me', { cache: 'no-store' });
 }
 
 export async function loginWithJwtApi(payload) {

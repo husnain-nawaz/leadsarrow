@@ -4,6 +4,7 @@ import { createApp } from './server/app.ts';
 import { initDatabaseSchema } from './server/dataSource.ts';
 import { runGlobalDailyCreditReplenishmentSweep } from './server/auth.ts';
 import { startLeadIndexSync } from './server/leadSearchSync.ts';
+import { getSessionSigningKey } from './server/sessionSigningKey.ts';
 
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
@@ -11,6 +12,9 @@ async function startServer() {
   // Initialize the MySQL schema and daily credits job.
   try {
     await initDatabaseSchema();
+    void getSessionSigningKey().catch((error) => {
+      console.error('[Session startup]', error?.code ?? 'Signing key unavailable');
+    });
     startLeadIndexSync();
     await runGlobalDailyCreditReplenishmentSweep();
     // Schedule sweep every 15 minutes (900,000 ms)

@@ -5,7 +5,7 @@ import {
   loginOrSyncGoogleUser,
   upgradeUserPlan,
   updateSelfProfile,
-  optionalAuthMiddleware,
+  invalidSessionResponse,
   requireJwtMiddleware,
   decrementUserCreditsInDb
 } from '../auth.ts';
@@ -40,11 +40,9 @@ router.post('/google', async (req, res) => {
   }
 });
 
-router.get('/me', optionalAuthMiddleware, (req: any, res) => {
-  if (!req.user) {
-    return res.status(401).json({ error: 'Authentication required. Please sign in.' });
-  }
-  res.json({ user: req.user });
+router.get('/me', (req: any, res) => {
+  if (!req.user) return invalidSessionResponse(res);
+  return res.set('Cache-Control', 'no-store').json({ user: req.user });
 });
 
 router.put('/profile', requireJwtMiddleware, async (req: any, res) => {
