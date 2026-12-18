@@ -44,7 +44,7 @@ export default function PublicBlogPage({ slug }) {
       </header>
 
       {slug ? (
-        <main className="mx-auto max-w-3xl">
+        <main aria-busy={!result && !problem} className="mx-auto max-w-3xl">
           <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-8 sm:px-8">
             <a href="/blog" className="inline-flex items-center gap-1.5 text-sm font-semibold text-orange-700 hover:underline dark:text-orange-400">
               <ArrowLeft aria-hidden="true" size={16} /> All posts
@@ -55,7 +55,7 @@ export default function PublicBlogPage({ slug }) {
           {problem?.status === 404 && <h1 className="px-5 py-10 text-3xl font-bold sm:px-8">Post not found</h1>}
         </main>
       ) : (
-        <main className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 sm:pt-16">
+        <main aria-busy={!result && !problem} className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 sm:pt-16">
           <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">LeadsArrow Blog</h1>
           {result?.posts.length === 0 && <p className="mt-8 border-t border-slate-200 py-6 text-slate-600 dark:border-slate-800 dark:text-slate-400">No posts have been published yet.</p>}
           {result?.posts.length > 0 && (
@@ -77,7 +77,6 @@ export default function PublicBlogPage({ slug }) {
         </main>
       )}
 
-      {!result && !problem && <p role="status" className="mx-auto max-w-3xl px-5 py-8 text-sm text-slate-500">Loading blog…</p>}
       {problem && problem.status !== 404 && (
         <div className="mx-auto max-w-3xl px-5 py-8">
           <p role="alert" className="text-sm text-red-700 dark:text-red-400">The blog could not be loaded.</p>

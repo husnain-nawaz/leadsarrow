@@ -23,6 +23,7 @@ export default function BlogAdmin({ editorMode = false }) {
   const [pending, setPending] = useState(null);
   const [editorPost, setEditorPost] = useState(null);
   const slug = customSlug ?? slugFromTitle(title);
+  const busy = pending !== null || editorPost !== null;
 
   useEffect(() => {
     const controller = new AbortController();
@@ -73,7 +74,7 @@ export default function BlogAdmin({ editorMode = false }) {
   }
 
   return (
-    <section aria-labelledby="blog-admin-heading" className="space-y-5">
+    <section aria-labelledby="blog-admin-heading" aria-busy={posts === null && !listError} className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="blog-admin-heading" className="text-2xl font-bold tracking-tight">{editorMode ? 'Puck Editor' : 'Blog posts'}</h2>
         <div className="flex flex-wrap gap-2">
@@ -82,7 +83,7 @@ export default function BlogAdmin({ editorMode = false }) {
               View blog <ExternalLink aria-hidden="true" size={14} />
             </a>
           )}
-          <button type="button" onClick={() => { setActionError(''); setCreating(true); }} disabled={creating || pending !== null} className={primaryButton}>
+          <button type="button" onClick={() => { setActionError(''); setCreating(true); }} disabled={creating || busy} className={primaryButton}>
             <Plus aria-hidden="true" size={16} /> {editorMode ? 'New draft' : 'New post'}
           </button>
         </div>
@@ -114,9 +115,7 @@ export default function BlogAdmin({ editorMode = false }) {
           <p role="alert" className="text-sm text-red-700 dark:text-red-400">{listError}</p>
           <button type="button" className={secondaryButton} onClick={() => setReload((value) => value + 1)}>Retry</button>
         </div>
-      ) : posts === null ? (
-        <p role="status" className="text-sm text-slate-500">Loading blog posts…</p>
-      ) : posts.length === 0 ? (
+      ) : posts === null ? null : posts.length === 0 ? (
         <p className="rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">No blog posts yet. Create a post to start editing in Puck.</p>
       ) : (
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 bg-white dark:divide-slate-800 dark:border-slate-800 dark:bg-slate-900">
@@ -137,8 +136,8 @@ export default function BlogAdmin({ editorMode = false }) {
                     View post <ExternalLink aria-hidden="true" size={14} />
                   </a>
                 )}
-                <button type="button" disabled={pending !== null} onClick={() => openEditor(post.id)} className={primaryButton} aria-label={`Edit ${post.title} in Puck Editor`}>
-                  <LayoutTemplate aria-hidden="true" size={16} /> {pending === post.id ? 'Opening…' : 'Puck Editor'}
+                <button type="button" disabled={busy} aria-busy={pending === post.id || editorPost?.id === post.id} onClick={() => openEditor(post.id)} className={primaryButton} aria-label={`Edit ${post.title} in Puck Editor`}>
+                  <LayoutTemplate aria-hidden="true" size={16} /> Puck Editor
                 </button>
               </div>
             </li>
@@ -147,7 +146,7 @@ export default function BlogAdmin({ editorMode = false }) {
       )}
 
       {editorPost && (
-        <Suspense fallback={<p role="status" className="text-sm text-slate-500">Loading Puck Editor…</p>}>
+        <Suspense fallback={null}>
           <BlogEditor key={editorPost.id} post={editorPost} onClose={closeEditor} />
         </Suspense>
       )}

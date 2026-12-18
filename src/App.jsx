@@ -444,7 +444,7 @@ export default function App() {
     <Provider store={store}>
       <ThemeProvider>
         {blogRoute ? (
-          <Suspense fallback={<p role="status" className="p-6 text-sm text-slate-500">Loading blog…</p>}>
+          <Suspense fallback={null}>
             <PublicBlogPage slug={blogRoute[1]?.toLowerCase()} />
           </Suspense>
         ) : <MainApp />}

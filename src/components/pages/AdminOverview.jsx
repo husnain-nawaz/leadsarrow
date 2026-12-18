@@ -84,10 +84,10 @@ export default function AdminOverview({ refresh }) {
           <Metric label="Estimated monthly recurring revenue" value={money.format(stats.totalRevenue)} icon={DollarSign} color="text-orange-500" />
           <Metric label="Credits used in current daily allowances" value={number.format(stats.totalCreditsUsedToday)} icon={Zap} color="text-amber-500" />
         </dl>
-      ) : <p role="status" className={muted}>{activity.failed ? 'Customer totals are unavailable.' : 'Loading customer activity…'}</p>}
+      ) : activity.failed && <p role="status" className={muted}>Customer totals are unavailable.</p>}
 
       <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)]">
-        <section className={panel}>
+        <section aria-busy={!stats && !activity.failed} className={panel}>
           <h3 className="font-display text-base font-bold">Customer activity</h3>
           <p className={`mt-1 ${muted}`}>Last 7 days by database date. Payments include completed USD purchases.</p>
           {stats && (
@@ -123,14 +123,14 @@ export default function AdminOverview({ refresh }) {
             </>
           )}
         </section>
-        <section className={panel}>
+        <section aria-busy={!volume && !cluster.failed} className={panel}>
           <h3 className="flex items-center gap-2 font-display text-base font-bold"><Database className="size-4 text-purple-500" /> Lead database volume</h3>
           <div className="mt-1">
             <UpdateStatus timestamp={volume?.countedAt} failed={cluster.failed} cadence="Counts refresh every minute" />
           </div>
           {volume ? (
             <VolumeChart volume={volume} />
-          ) : <p role="status" className={`mt-3 ${muted}`}>{cluster.failed ? 'Database counts are unavailable.' : 'Counting database records…'}</p>}
+          ) : cluster.failed && <p role="status" className={`mt-3 ${muted}`}>Database counts are unavailable.</p>}
         </section>
       </div>
     </div>

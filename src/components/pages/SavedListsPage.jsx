@@ -1731,17 +1731,7 @@ export default function SavedListsPage({ setActiveView, initialSelectedListId })
                 ) : listLeads.length === 0 ? (
                   leadsLoading ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-12 text-center">
-                      <div className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin mb-3" />
-                      <p className="text-xs text-slate-700 dark:text-slate-200 font-semibold">
-                        {isSlowConnection
-                          ? `Slow connection detected — loading ${selectedListLeadsCount} leads...`
-                          : `Loading ${selectedListLeadsCount} leads for "${selectedList?.name || 'list'}"...`}
-                      </p>
-                      {isSlowConnection && (
-                        <p className="text-[11px] text-amber-600 dark:text-amber-400 mt-1 max-w-xs mx-auto">
-                          Network latency is high. Streaming full decision-maker firmographics from database.
-                        </p>
-                      )}
+                      <div role="progressbar" aria-label="Saved list leads" className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
                     </div>
                   ) : (selectedList?.leadCount || 0) > 0 ? (
                     // If list has positive lead count, never show "empty list"

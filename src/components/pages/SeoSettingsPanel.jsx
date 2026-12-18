@@ -51,12 +51,12 @@ export default function SeoSettingsPanel() {
 
   if (!draft) {
     return (
-      <div className={card}>
+      <div aria-busy={!error} className={card}>
         <h2 className="font-display text-xl font-bold">Homepage SEO</h2>
-        {error ? <>
+        {error && <>
           <p role="alert">{error}</p>
           <button type="button" className={link} onClick={() => { setError(''); setAttempt(attempt + 1); }}>Retry</button>
-        </> : <p role="status">Loading published settings…</p>}
+        </>}
       </div>
     );
   }

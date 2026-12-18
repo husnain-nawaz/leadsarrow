@@ -1227,8 +1227,7 @@ export default function CustomLeadsPage() {
                   /* Empty Cluster Leads */
                   loading ? (
                     <div className="flex-1 flex flex-col items-center justify-center p-8 text-center">
-                      <div className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin mb-3" />
-                      <p className="text-xs text-slate-500 dark:text-slate-400">Loading cluster leads...</p>
+                      <div role="progressbar" aria-label="Cluster leads" className="w-8 h-8 rounded-full border-2 border-orange-500 border-t-transparent animate-spin" />
                     </div>
                   ) : (
                     <div className="flex-1 flex flex-col items-center justify-center p-8 text-center animate-in fade-in duration-200">

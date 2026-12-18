@@ -457,9 +457,8 @@ export default function AddLeadsToSavedListModal({
         {/* Scrollable Data Table Container */}
         <div className="flex-1 overflow-auto min-h-0 bg-white dark:bg-slate-900">
           {loading ? (
-            <div className="p-12 text-center text-slate-400 flex flex-col items-center justify-center gap-2">
-              <Loader2 className="w-6 h-6 animate-spin text-orange-600" />
-              <span className="text-xs">Loading database leads...</span>
+            <div role="progressbar" aria-label="Database leads" className="p-12 flex items-center justify-center">
+              <Loader2 aria-hidden="true" className="w-6 h-6 animate-spin text-orange-600" />
             </div>
           ) : displayedLeads.length === 0 ? (
             <div className="p-12 text-center text-slate-400">
