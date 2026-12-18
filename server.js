@@ -4516,7 +4516,7 @@ var AccessError = class extends Error {
     this.status = status;
   }
 };
-function action(operation, status = 200) {
+function action(operation, { status = 200, failure = "Could not save the change. Try again." } = {}) {
   return async (req, res) => {
     try {
       res.status(status).json(await operation(req));
@@ -4526,7 +4526,7 @@ function action(operation, status = 200) {
         return res.status(409).json({ error: "That role name or email already exists." });
       }
       console.error("[Roles]", error instanceof Error ? error.message : error);
-      res.status(500).json({ error: "This change could not be completed. Try again." });
+      res.status(500).json({ error: failure });
     }
   };
 }
@@ -4578,22 +4578,28 @@ async function assignRole(manager, user, roleId) {
 rolesRouter.use(privateResponse, requireSuperAdminMiddleware);
 rolesRouter.get("/", action(async () => {
   const db = await getDataSource();
-  const [roles, users] = await Promise.all([
+  const [roles, accounts, assignments] = await Promise.all([
     db.query("SELECT id, name, permissions FROM dashboard_roles ORDER BY name"),
     db.query(`
-      SELECT u.id, u.name, u.email, u.is_super_admin AS isSuperAdmin, u.is_deactivated AS isDeactivated,
-             a.role_id AS roleId
-      FROM users u LEFT JOIN account_roles a ON a.user_id = u.id ORDER BY u.name, u.id
-    `)
+      SELECT id, name, email, is_super_admin AS isSuperAdmin, is_deactivated AS isDeactivated
+      FROM users ORDER BY name, id
+    `),
+    db.query("SELECT user_id AS userId, role_id AS roleId FROM account_roles")
   ]);
-  return { roles: roles.map((role) => ({ ...role, permissions: dashboardPermissions(role.permissions) })), users };
-}));
+  const roleByUserId = new Map(
+    assignments.map(({ userId, roleId }) => [userId, roleId])
+  );
+  return {
+    roles: roles.map((role) => ({ ...role, permissions: dashboardPermissions(role.permissions) })),
+    users: accounts.map((account) => ({ ...account, roleId: roleByUserId.get(account.id) ?? null }))
+  };
+}, { failure: "Could not load roles and accounts. Try again." }));
 rolesRouter.post("/", action(async (req) => {
   const { name, permissions } = roleInput(req.body);
   const db = await getDataSource();
   await db.query("INSERT INTO dashboard_roles (id, name, permissions) VALUES (?, ?, ?)", [randomUUID4(), name, permissions]);
   return { success: true };
-}, 201));
+}, { status: 201 }));
 rolesRouter.put("/:id", action(async (req) => {
   const { name, permissions } = roleInput(req.body);
   const db = await getDataSource();
@@ -4639,7 +4645,7 @@ rolesRouter.post("/accounts", action(async (req) => {
     await assignRole(manager, user, req.body?.roleId ?? null);
   });
   return { success: true };
-}, 201));
+}, { status: 201 }));
 
 // server/routes/blogRoutes.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
