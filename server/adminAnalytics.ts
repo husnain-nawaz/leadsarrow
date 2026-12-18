@@ -1,8 +1,7 @@
 import type { DataSource } from 'typeorm';
 import { getDataSource, getPrimaryDataSource, getSecondaryDataSource, getTertiaryDataSource } from './dataSource.ts';
 
-const customer = `COALESCE(u.is_super_admin, 0) = 0 AND COALESCE(u.role, '') <> 'superadmin'
-  AND u.email NOT IN ('alex@leadsarrow.io', 'alex@nexuslead.io')`;
+const customer = `COALESCE(u.is_super_admin, 0) = 0`;
 
 export async function getCustomerActivity() {
   const db = await getDataSource();

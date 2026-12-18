@@ -118,9 +118,7 @@ export default function LeadsTable() {
       user.isSuperAdmin ||
       user.is_super_admin ||
       user.role === 'superadmin' ||
-      user.role === 'Superadmin' ||
-      user.email === 'alex@leadsarrow.io' ||
-      user.email === 'alex@nexuslead.io'
+      user.role === 'Superadmin'
     )
   );
 

@@ -1,11 +1,11 @@
 import { Router, type Request, type Response } from 'express';
-import { requireSuperAdminMiddleware } from '../auth.ts';
+import { requireDashboardPermission } from '../auth.ts';
 import { listSeoPages, PublicSeoConflict, PublicSeoPageNotFound, readSeoPage, writeSeoPage } from '../publicSeo.ts';
 import { InvalidSeoSettings } from '../seo.ts';
 
 const router = Router();
 
-router.use(requireSuperAdminMiddleware, (req: Request & { user?: { isDeactivated?: boolean } }, res, next) => {
+router.use(requireDashboardPermission('seo'), (req: Request & { user?: { isDeactivated?: boolean } }, res, next) => {
   if (req.user?.isDeactivated) {
     res.status(403).json({ error: 'Account is deactivated.', isDeactivated: true });
     return;

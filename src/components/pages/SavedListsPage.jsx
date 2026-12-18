@@ -601,9 +601,7 @@ export default function SavedListsPage({ setActiveView, initialSelectedListId })
         user.isSuperAdmin ||
         user.is_super_admin ||
         user.role === 'superadmin' ||
-        user.role === 'Superadmin' ||
-        user.email === 'alex@leadsarrow.io' ||
-        user.email === 'alex@nexuslead.io'
+        user.role === 'Superadmin'
       )
     );
     const isUnlimited = isSuperAdmin || user?.planId === 'unlimited' || user?.plan?.toLowerCase().includes('unlimited');

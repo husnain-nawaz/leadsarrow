@@ -1,6 +1,7 @@
 import { Router } from 'express';
 import {
   requireSuperAdminMiddleware,
+  requireDashboardPermission,
   getAllUsersForAdmin,
   updateUserByAdmin
 } from '../auth.ts';
@@ -32,7 +33,7 @@ router.put('/users/:id', requireSuperAdminMiddleware, async (req: any, res) => {
   }
 });
 
-router.get('/stats', requireSuperAdminMiddleware, async (req, res) => {
+router.get('/stats', requireDashboardPermission('overview'), async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try {
     if (req.query.scope === 'activity') return res.json(await getCustomerActivity());
@@ -44,7 +45,7 @@ router.get('/stats', requireSuperAdminMiddleware, async (req, res) => {
   }
 });
 
-router.post('/leads/batch', requireSuperAdminMiddleware, async (req: any, res) => {
+router.post('/leads/batch', requireDashboardPermission('ingestion'), async (req: any, res) => {
   try {
     const { leads, source, createList, listName } = req.body || {};
     const result = await batchInsertLeads(
@@ -145,7 +146,7 @@ router.delete('/leads/:id', requireSuperAdminMiddleware, async (req: any, res) =
 });
 
 // Track asynchronous high-capacity sheet ingestion progress & cancellation
-const activeIngestionJobs = new Map<string, {
+type IngestionJob = {
   jobId: string;
   fileName: string;
   status: 'parsing' | 'ingesting' | 'completed' | 'cancelled' | 'error';
@@ -157,19 +158,21 @@ const activeIngestionJobs = new Map<string, {
   list?: any;
   cancelRequested?: boolean;
   startTime: number;
-}>();
+  ownerId: string;
+};
+const activeIngestionJobs = new Map<string, IngestionJob>();
 
-router.get('/leads/upload-progress/:jobId', requireSuperAdminMiddleware, (req: any, res) => {
+router.get('/leads/upload-progress/:jobId', requireDashboardPermission('ingestion'), (req: any, res) => {
   const job = activeIngestionJobs.get(req.params.jobId);
-  if (!job) {
+  if (!job || (job.ownerId !== req.user.id && !req.user.isSuperAdmin)) {
     return res.status(404).json({ error: 'Ingestion task not found' });
   }
   res.json(job);
 });
 
-router.post('/leads/upload-cancel/:jobId', requireSuperAdminMiddleware, (req: any, res) => {
+router.post('/leads/upload-cancel/:jobId', requireDashboardPermission('ingestion'), (req: any, res) => {
   const job = activeIngestionJobs.get(req.params.jobId);
-  if (job) {
+  if (job && (job.ownerId === req.user.id || req.user.isSuperAdmin)) {
     job.cancelRequested = true;
     job.status = 'cancelled';
     return res.json({ success: true, message: 'Ingestion cancellation requested.' });
@@ -177,7 +180,7 @@ router.post('/leads/upload-cancel/:jobId', requireSuperAdminMiddleware, (req: an
   res.status(404).json({ error: 'Task not found' });
 });
 
-router.post('/leads/upload-stream', requireSuperAdminMiddleware, async (req: any, res) => {
+router.post('/leads/upload-stream', requireDashboardPermission('ingestion'), async (req: any, res) => {
   try {
     const { fileName, fileBase64, createList, listName } = req.body || {};
     if (!fileBase64) {
@@ -185,8 +188,9 @@ router.post('/leads/upload-stream', requireSuperAdminMiddleware, async (req: any
     }
 
     const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const job = {
+    const job: IngestionJob = {
       jobId,
+      ownerId: req.user.id,
       fileName: fileName || 'spreadsheet.xlsx',
       status: 'parsing' as const,
       processedRows: 0,

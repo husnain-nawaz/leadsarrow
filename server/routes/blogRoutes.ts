@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { Router, type Request, type Response } from 'express';
 import { QueryFailedError } from 'typeorm';
 import { BLOG_SLUG_MAX_LENGTH, BLOG_SLUG_PATTERN } from '../../src/data/blog.js';
-import { requireSuperAdminMiddleware } from '../auth.ts';
+import { requireDashboardPermission } from '../auth.ts';
 import { hasPostContent, isText, validateBlogDetails, validatePostData } from '../blogContent.ts';
 import { getDataSource } from '../dataSource.ts';
 import { readPublicSeoSettings } from '../seo.ts';
@@ -29,7 +29,7 @@ function blogHandler(handler: (req: Request, res: Response) => Promise<void>) {
   };
 }
 
-adminBlogRouter.use(requireSuperAdminMiddleware, (req: Request & { user?: { isDeactivated?: boolean } }, res, next) => {
+adminBlogRouter.use(requireDashboardPermission('blog'), (req: Request & { user?: { isDeactivated?: boolean } }, res, next) => {
   if (req.user?.isDeactivated) {
     res.status(403).json({ error: 'Account is deactivated.', isDeactivated: true });
     return;

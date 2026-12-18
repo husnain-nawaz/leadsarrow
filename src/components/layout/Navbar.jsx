@@ -1,3 +1,4 @@
+import { canOpenAdminDashboard } from '../../data/access.js';
 import React, { useState, useEffect, useRef } from 'react';
 import { useSelector, useDispatch } from 'react-redux';
 import { openAuthModal, openSignOutModal, openUpgradeModal, openProfileModal } from '../../store/authSlice.js';
@@ -76,6 +77,8 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
       setActiveView('custom');
     } else if (viewKey === 'schema') {
       setActiveView('schema');
+    } else if (viewKey === 'tasks') {
+      setActiveView('tasks');
     } else if (viewKey === 'superadmin') {
       setActiveView('superadmin');
     } else if (viewKey === 'profile') {
@@ -85,7 +88,8 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
 
   const isUnlimited = user?.planId === 'unlimited' || user?.plan?.toLowerCase().includes('unlimited');
   const userPlanName = user?.plan || 'Free Starter';
-  const isSuperAdmin = Boolean(user && (user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io'));
+  const canOpenDashboard = canOpenAdminDashboard(user);
+  const dashboardLabel = user?.isSuperAdmin ? 'Superadmin' : 'Staff dashboard';
 
   // Clean display name helper to avoid duplicate email display when name equals email or is unset
   const formatUserName = (name, email) => {
@@ -177,7 +181,8 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
             >
               Custom Leads
             </button>
-            {isSuperAdmin && (
+            <button type="button" onClick={() => handleNavClick('tasks')} aria-current={activeView === 'tasks' ? 'page' : undefined} className={`cursor-pointer whitespace-nowrap pb-0.5 ${activeView === 'tasks' ? 'border-b-2 border-orange-600 font-bold' : ''}`}>My tasks</button>
+            {canOpenDashboard && (
               <button
                 type="button"
                 onClick={() => handleNavClick('superadmin')}
@@ -188,7 +193,7 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
                 }`}
               >
                 <Shield className="w-3.5 h-3.5 text-orange-600" />
-                <span>Superadmin</span>
+                <span>{dashboardLabel}</span>
               </button>
             )}
             {onToggleLanding && (
@@ -551,7 +556,8 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
                 </button>
 
                 {/* Superadmin if applicable */}
-                {isSuperAdmin && (
+                <button type="button" onClick={() => { handleNavClick('tasks'); setIsMobileMenuOpen(false); }} aria-current={activeView === 'tasks' ? 'page' : undefined} className="w-full rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">My tasks</button>
+                {canOpenDashboard && (
                   <button
                     type="button"
                     onClick={() => {
@@ -566,7 +572,7 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
                   >
                     <div className="flex items-center gap-3">
                       <Shield className="w-4 h-4 text-orange-600" />
-                      <span>Superadmin Control</span>
+                      <span>{dashboardLabel}</span>
                     </div>
                     {activeView === 'superadmin' && (
                       <span className="w-2 h-2 rounded-full bg-orange-600"></span>

@@ -20,8 +20,21 @@ import { createServer as createViteServer } from "vite";
 import path2 from "path";
 
 // server/auth.ts
-import jwt from "jsonwebtoken";
-import bcrypt from "bcryptjs";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
+
+// src/data/access.js
+var DASHBOARD_PERMISSIONS = {
+  overview: "View dashboard analytics",
+  blog: "Manage Blog and Puck Editor",
+  seo: "Manage public page SEO",
+  ingestion: "Import leads"
+};
+function isDatabaseSuperadmin(user) {
+  return Number(user?.isSuperAdmin ?? user?.is_super_admin) === 1;
+}
+function hasDashboardPermission(user, permission) {
+  return Boolean(user && !user.isDeactivated && (isDatabaseSuperadmin(user) || permission && user.dashboardPermissions?.includes(permission)));
+}
 
 // server/dataSource.ts
 import "reflect-metadata";
@@ -511,12 +524,99 @@ async function initDatabaseSchema() {
       if (!alreadyMigrated) throw error;
     }
   }
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS dashboard_roles (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      name VARCHAR(64) NOT NULL UNIQUE,
+      permissions JSON NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS account_roles (
+      user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      role_id CHAR(36) NOT NULL,
+      FOREIGN KEY (role_id) REFERENCES dashboard_roles (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS workspace_tasks (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      assignee_id VARCHAR(64) NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      description TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at DATETIME NULL,
+      INDEX workspace_tasks_assignee (assignee_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log("TypeORM initialized schema connection.");
   return ds;
 }
 
+// server/accessStore.ts
+function dashboardPermissions(value) {
+  try {
+    const parsed = typeof value === "string" ? JSON.parse(value) : value;
+    if (Array.isArray(parsed)) return parsed.filter((entry) => typeof entry === "string" && Object.hasOwn(DASHBOARD_PERMISSIONS, entry));
+  } catch {
+  }
+  return [];
+}
+async function getDashboardRole(userId) {
+  const db = await getDataSource();
+  const [row] = await db.query(`
+    SELECT r.id, r.name, r.permissions FROM account_roles a
+    JOIN dashboard_roles r ON r.id = a.role_id WHERE a.user_id = ?
+  `, [userId]);
+  return row ? { id: row.id, name: row.name, permissions: dashboardPermissions(row.permissions) } : null;
+}
+
+// server/firebaseIdentity.ts
+import jwt from "jsonwebtoken";
+var GOOGLE_CERTS = "https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com";
+var project = process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || "ai-studio-applet-webapp-dbdba";
+var cached;
+var pending;
+async function getCertificates() {
+  if (cached && cached.expiresAt > Date.now()) return cached;
+  pending ??= (async () => {
+    const response = await fetch(GOOGLE_CERTS, { signal: AbortSignal.timeout(5e3) });
+    if (!response.ok) throw new Error("Google sign-in verification is temporarily unavailable.");
+    const seconds = Number(response.headers.get("Cache-Control")?.match(/max-age=(\d+)/)?.[1]) || 60;
+    cached = { certificates: await response.json(), expiresAt: Date.now() + seconds * 1e3 };
+    return cached;
+  })().finally(() => {
+    pending = void 0;
+  });
+  return pending;
+}
+async function verifyFirebaseGoogleIdentity(token) {
+  const invalid = () => new Error("Google sign-in could not be verified.");
+  if (typeof token !== "string" || token.length > 16e3) throw invalid();
+  const header = jwt.decode(token, { complete: true })?.header;
+  if (header?.alg !== "RS256" || !header.kid) throw invalid();
+  const { certificates } = await getCertificates();
+  if (!Object.hasOwn(certificates, header.kid)) throw invalid();
+  const claims = jwt.verify(token, certificates[header.kid], {
+    algorithms: ["RS256"],
+    audience: project,
+    issuer: `https://securetoken.google.com/${project}`
+  });
+  const now = Math.floor(Date.now() / 1e3);
+  if (typeof claims === "string" || !claims.sub || claims.sub.length > 128 || !Number.isFinite(claims.exp) || typeof claims.iat !== "number" || claims.iat > now || typeof claims.auth_time !== "number" || claims.auth_time > now || claims.firebase?.sign_in_provider !== "google.com" || claims.email_verified !== true || typeof claims.email !== "string") {
+    throw invalid();
+  }
+  return { sub: claims.sub, email: claims.email, name: typeof claims.name === "string" ? claims.name : void 0, picture: typeof claims.picture === "string" ? claims.picture : void 0 };
+}
+
 // server/auth.ts
-var JWT_SECRET = process.env.JWT_SECRET || "leadsarrow-b2b-enterprise-jwt-secret-key-2026";
+import jwt2 from "jsonwebtoken";
+import bcrypt from "bcryptjs";
+var configuredSecret = process.env.JWT_SECRET;
+var sha256 = (value) => createHash("sha256").update(value).digest("hex");
+var JWT_SECRET = configuredSecret && sha256(configuredSecret) !== "609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606" ? configuredSecret : randomBytes(32).toString("hex");
+var isRetiredDemoPassword = (password) => sha256(password) === "ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2";
+var AUTH_VERSION = 2;
 var PLAN_LIMITS = {
   free: { name: "Free Starter", limit: 100, price: 0, status: "free" },
   starter: { name: "Growth Starter", limit: 2e3, price: 10, status: "paid" },
@@ -529,7 +629,7 @@ async function checkAndReplenishDailyCredits(user) {
   const TWENTY_FOUR_HOURS_MS = 24 * 60 * 60 * 1e3;
   const lastResetTime = user.lastCreditResetAt ? new Date(user.lastCreditResetAt).getTime() : 0;
   if (!lastResetTime || now - lastResetTime >= TWENTY_FOUR_HOURS_MS) {
-    const isSuper = Boolean(user.isSuperAdmin || user.role === "superadmin" || user.email === "alex@leadsarrow.io" || user.email === "alex@nexuslead.io");
+    const isSuper = isDatabaseSuperadmin(user);
     const planKey = (user.planId || "free").toLowerCase();
     const defaultLimit = isSuper ? 999999 : PLAN_LIMITS[planKey]?.limit || 100;
     const targetLimit = user.dailyCreditsLimit && user.dailyCreditsLimit > 0 ? user.dailyCreditsLimit : defaultLimit;
@@ -559,7 +659,7 @@ async function runGlobalDailyCreditReplenishmentSweep() {
     await ds.query(`
       UPDATE users 
       SET daily_credits_limit = CASE 
-        WHEN plan_id = 'unlimited' OR is_super_admin = 1 OR role = 'superadmin' THEN 999999
+        WHEN plan_id = 'unlimited' OR is_super_admin = 1 THEN 999999
         WHEN plan_id = 'pro' THEN 10000
         WHEN plan_id = 'starter' THEN 2000
         ELSE 100
@@ -588,60 +688,16 @@ async function runGlobalDailyCreditReplenishmentSweep() {
     console.error("[Daily Credit Sweep] Error running replenishment sweep:", err.message);
   }
 }
-async function ensureSuperAdminSeed() {
-  const ds = await getDataSource();
-  const userRepo = ds.getRepository(User);
-  const purchaseRepo = ds.getRepository(UserPurchase);
-  const existing = await userRepo.findOne({ where: [{ email: "alex@leadsarrow.io" }, { email: "alex@nexuslead.io" }] });
-  if (!existing) {
-    const passwordHash = bcrypt.hashSync("LeadsArrow2026!", 10);
-    const superAdmin = userRepo.create({
-      id: "usr_superadmin",
-      name: "Alex Rivera (Superadmin)",
-      email: "alex@leadsarrow.io",
-      passwordHash,
-      role: "superadmin",
-      isSuperAdmin: 1,
-      isDeactivated: 0,
-      company: "LeadsArrow Headquarters",
-      plan: "Enterprise Unlimited",
-      planId: "unlimited",
-      creditsRemaining: 999999,
-      dailyCreditsLimit: 999999,
-      creditsUsedToday: 0,
-      totalCreditsUsed: 0,
-      lastCreditResetAt: /* @__PURE__ */ new Date(),
-      paymentStatus: "paid",
-      amountPaid: 79,
-      totalPaid: 79,
-      authProvider: "jwt",
-      lastLoginAt: /* @__PURE__ */ new Date()
-    });
-    await userRepo.save(superAdmin);
-    const inv = purchaseRepo.create({
-      id: "inv_root_001",
-      userId: "usr_superadmin",
-      invoiceNumber: "INV-2026-000001",
-      planName: "Enterprise Unlimited",
-      planId: "unlimited",
-      creditsGranted: "Unlimited",
-      amount: 79,
-      currency: "USD",
-      status: "Completed",
-      paymentMethod: "Mastercard root"
-    });
-    await purchaseRepo.save(inv);
-  }
-}
 function issueJwtToken(user, rememberMe = true) {
   const expiresIn = rememberMe ? "30d" : "24h";
-  const isSuper = Boolean(user.is_super_admin || user.isSuperAdmin || user.role === "superadmin" || user.email === "alex@leadsarrow.io" || user.email === "alex@nexuslead.io");
-  return jwt.sign(
+  const isSuper = isDatabaseSuperadmin(user);
+  return jwt2.sign(
     {
       sub: user.id,
+      authVersion: AUTH_VERSION,
       email: user.email,
       name: user.name,
-      role: isSuper ? "superadmin" : user.role || "Revenue Operations",
+      role: isSuper ? "superadmin" : user.role?.toLowerCase() === "superadmin" ? "Member" : user.role || "Revenue Operations",
       isSuperAdmin: isSuper,
       plan: user.plan || "Free Starter",
       planId: user.plan_id || user.planId || "free",
@@ -654,7 +710,7 @@ function issueJwtToken(user, rememberMe = true) {
   );
 }
 function sanitizeUser(u, purchases = [], logins = []) {
-  const isSuper = Boolean(u.is_super_admin || u.isSuperAdmin || u.role === "superadmin" || u.email === "alex@leadsarrow.io" || u.email === "alex@nexuslead.io");
+  const isSuper = isDatabaseSuperadmin(u);
   const lastReset = u.last_credit_reset_at || u.lastCreditResetAt;
   const lastResetDate = lastReset ? new Date(lastReset) : new Date(u.created_at || u.createdAt || Date.now());
   const nextResetDate = new Date(lastResetDate.getTime() + 24 * 60 * 60 * 1e3);
@@ -664,7 +720,7 @@ function sanitizeUser(u, purchases = [], logins = []) {
     id: u.id,
     name: u.name,
     email: u.email,
-    role: isSuper ? "superadmin" : u.role || "Revenue Operations",
+    role: isSuper ? "superadmin" : u.role?.toLowerCase() === "superadmin" ? "Member" : u.role || "Revenue Operations",
     isSuperAdmin: isSuper,
     company: u.company || "Growth Workspace",
     plan: u.plan || "Free Starter",
@@ -731,7 +787,7 @@ async function getUserWithHistory(userId) {
     location: row.location,
     device: row.device
   }));
-  return sanitizeUser(user, mappedPurchases, mappedLogins);
+  return withDashboardRole(sanitizeUser(user, mappedPurchases, mappedLogins));
 }
 async function recordLoginSession(userId, req) {
   try {
@@ -756,7 +812,7 @@ async function recordLoginSession(userId, req) {
 }
 async function registerJwtUser({ name, email, password, company, rememberMe = true }, req) {
   const normalizedEmail = String(email || "").trim().toLowerCase();
-  if (!normalizedEmail || !password || password.length < 6) {
+  if (!normalizedEmail || typeof password !== "string" || password.length < 6) {
     throw new Error("Valid email and a password of at least 6 characters are required.");
   }
   const ds = await getDataSource();
@@ -765,7 +821,8 @@ async function registerJwtUser({ name, email, password, company, rememberMe = tr
   if (existing) {
     throw new Error("An account with this email already exists. Please sign in.");
   }
-  const id = `usr_${Date.now()}`;
+  const id = randomUUID();
+  if (isRetiredDemoPassword(password)) throw new Error("Choose a different password.");
   const passwordHash = bcrypt.hashSync(password, 10);
   const userName = String(name || normalizedEmail.split("@")[0]).trim();
   const userCompany = String(company || "Growth Team").trim();
@@ -791,7 +848,7 @@ async function registerJwtUser({ name, email, password, company, rememberMe = tr
     authProvider: "jwt",
     lastLoginAt: /* @__PURE__ */ new Date()
   });
-  await userRepo.save(newUser);
+  await userRepo.insert(newUser);
   const fullUser = await getUserWithHistory(id);
   if (req) await recordLoginSession(id, req);
   const token = issueJwtToken(fullUser, rememberMe);
@@ -812,8 +869,12 @@ async function loginJwtUser({ email, password, rememberMe = true }, req) {
   if (user.isDeactivated) {
     throw new Error("Your account has been deactivated by an administrator. Please contact support.");
   }
-  if (!user.passwordHash || !bcrypt.compareSync(String(password || ""), user.passwordHash)) {
+  const submittedPassword = String(password || "");
+  if (!user.passwordHash || !bcrypt.compareSync(submittedPassword, user.passwordHash)) {
     throw new Error("Invalid email or password.");
+  }
+  if (isRetiredDemoPassword(submittedPassword)) {
+    throw new Error("The demo password has been retired. Use verified Google sign-in or reset the password.");
   }
   if (req) await recordLoginSession(user.id, req);
   const fullUser = await getUserWithHistory(user.id);
@@ -824,19 +885,21 @@ async function loginJwtUser({ email, password, rememberMe = true }, req) {
     rememberMe
   };
 }
-async function loginOrSyncGoogleUser({ uid, email, displayName, photoURL, rememberMe = true }, req) {
-  const normalizedEmail = String(email || "").trim().toLowerCase();
+async function loginOrSyncGoogleUser({ idToken, rememberMe = true }, req) {
+  const identity = await verifyFirebaseGoogleIdentity(idToken);
+  const { sub: uid, name: displayName, picture: photoURL } = identity;
+  const normalizedEmail = identity.email.trim().toLowerCase();
   if (!normalizedEmail) {
     throw new Error("Google profile did not provide an email address.");
   }
   const ds = await getDataSource();
   const userRepo = ds.getRepository(User);
   const existing = await userRepo.findOne({
-    where: [{ email: normalizedEmail }, ...uid ? [{ id: uid }] : []]
+    where: { email: normalizedEmail }
   });
   let userId;
   if (!existing) {
-    userId = uid || `google_${Date.now()}`;
+    userId = uid;
     const name = displayName || normalizedEmail.split("@")[0];
     const company = normalizedEmail.split("@")[1] || "Google Workspace";
     const newUser = userRepo.create({
@@ -862,7 +925,7 @@ async function loginOrSyncGoogleUser({ uid, email, displayName, photoURL, rememb
       photoUrl: photoURL || null,
       lastLoginAt: /* @__PURE__ */ new Date()
     });
-    await userRepo.save(newUser);
+    await userRepo.insert(newUser);
   } else {
     if (existing.isDeactivated) {
       throw new Error("Your account has been deactivated by an administrator. Please contact support.");
@@ -939,20 +1002,32 @@ async function upgradeUserPlan(userIdOrEmail, targetPlanId) {
     message: `Successfully upgraded to ${spec.name}!`
   };
 }
+async function withDashboardRole(user) {
+  let role = null;
+  if (!user.isSuperAdmin && !user.isDeactivated) {
+    try {
+      role = await getDashboardRole(user.id);
+    } catch (error) {
+      console.error("Unable to read dashboard role:", error instanceof Error ? error.message : error);
+    }
+  }
+  return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
+}
 async function verifyJwtTokenAsync(token) {
   try {
-    const decoded = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt2.verify(token, JWT_SECRET, { algorithms: ["HS256"] });
+    if (typeof decoded === "string" || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== "string") return null;
     const ds = await getDataSource();
     const userRepo = ds.getRepository(User);
     const user = await userRepo.findOne({
-      where: [{ id: decoded.sub }, { email: decoded.email }]
+      where: { id: decoded.sub }
     });
     if (user) {
       if (user.isDeactivated) {
         return sanitizeUser(user);
       }
       await checkAndReplenishDailyCredits(user);
-      return sanitizeUser(user);
+      return withDashboardRole(sanitizeUser(user));
     }
     return null;
   } catch {
@@ -973,7 +1048,7 @@ async function requireJwtMiddleware(req, res, next) {
     return res.status(401).json({ error: "Authentication required. Please sign in." });
   }
   const token = authHeader.slice(7);
-  const user = await verifyJwtTokenAsync(token);
+  const user = req.user ?? await verifyJwtTokenAsync(token);
   if (!user) {
     return res.status(401).json({ error: "Invalid or expired session. Please sign in again." });
   }
@@ -986,23 +1061,15 @@ async function requireJwtMiddleware(req, res, next) {
   req.user = user;
   next();
 }
-async function requireSuperAdminMiddleware(req, res, next) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith("Bearer ")) {
-    return res.status(401).json({ error: "Authentication required. Please sign in as superadmin." });
-  }
-  const token = authHeader.slice(7);
-  const user = await verifyJwtTokenAsync(token);
-  if (!user) {
-    return res.status(401).json({ error: "Invalid or expired session. Please sign in again." });
-  }
-  const isSuper = user.isSuperAdmin || user.role === "superadmin" || user.email === "alex@leadsarrow.io" || user.email === "alex@nexuslead.io";
-  if (!isSuper) {
-    return res.status(403).json({ error: "Access denied: Superadmin privileges required." });
-  }
-  req.user = user;
-  next();
+function requireDashboardPermission(permission) {
+  return (req, res, next) => requireJwtMiddleware(req, res, () => {
+    if (!hasDashboardPermission(req.user, permission)) {
+      return res.status(403).json({ error: "This account does not have access to that dashboard feature." });
+    }
+    next();
+  });
 }
+var requireSuperAdminMiddleware = requireDashboardPermission();
 async function decrementUserCreditsInDb(userId, amount) {
   if (!userId || amount <= 0) return null;
   const ds = await getDataSource();
@@ -1010,8 +1077,8 @@ async function decrementUserCreditsInDb(userId, amount) {
   const user = await userRepo.findOne({ where: [{ id: userId }, { email: userId }] });
   if (!user) return null;
   await checkAndReplenishDailyCredits(user);
-  if (user.isSuperAdmin || user.role === "superadmin" || user.planId === "unlimited" || user.email === "alex@leadsarrow.io") {
-    return sanitizeUser(user);
+  if (isDatabaseSuperadmin(user) || user.planId === "unlimited") {
+    return withDashboardRole(sanitizeUser(user));
   }
   const currentRem = user.creditsRemaining ?? user.dailyCreditsLimit ?? 100;
   const newRem = Math.max(0, currentRem - amount);
@@ -1023,7 +1090,7 @@ async function decrementUserCreditsInDb(userId, amount) {
     totalCreditsUsed: totalUsed
   });
   const updated = await userRepo.findOne({ where: { id: user.id } });
-  return updated ? sanitizeUser(updated) : null;
+  return updated ? withDashboardRole(sanitizeUser(updated)) : null;
 }
 async function updateSelfProfile(userId, data) {
   const ds = await getDataSource();
@@ -1086,6 +1153,7 @@ async function updateSelfProfile(userId, data) {
     if (data.newPassword.length < 6) {
       throw new Error("New password must be at least 6 characters long.");
     }
+    if (isRetiredDemoPassword(data.newPassword)) throw new Error("Choose a different password.");
     updates.passwordHash = bcrypt.hashSync(data.newPassword, 10);
   }
   if (Object.keys(updates).length > 0) {
@@ -1142,7 +1210,7 @@ async function updateUserByAdmin(userId, updates = {}) {
   if (!user) {
     throw new Error("User not found.");
   }
-  if (user.isSuperAdmin || user.role === "superadmin" || user.email === "alex@leadsarrow.io" || user.email === "alex@nexuslead.io") {
+  if (isDatabaseSuperadmin(user)) {
     throw new Error("Superadmin account is protected and cannot be edited or modified.");
   }
   const updatePayload = {};
@@ -1180,9 +1248,8 @@ async function updateUserByAdmin(userId, updates = {}) {
       updatePayload.amountPaid = 0;
     }
   }
-  if (updates.role !== void 0) {
-    updatePayload.role = updates.role;
-    updatePayload.isSuperAdmin = updates.role === "superadmin" ? 1 : 0;
+  if (updates.role !== void 0 || updates.isSuperAdmin !== void 0 || updates.is_super_admin !== void 0) {
+    throw new Error("Use Roles to manage dashboard access.");
   }
   if (updates.isDeactivated !== void 0) {
     updatePayload.isDeactivated = updates.isDeactivated ? 1 : 0;
@@ -1197,7 +1264,7 @@ async function updateUserByAdmin(userId, updates = {}) {
 }
 
 // server/routes/index.ts
-import { Router as Router8 } from "express";
+import { Router as Router9 } from "express";
 
 // server/routes/authRoutes.ts
 import { Router } from "express";
@@ -2786,12 +2853,12 @@ router3.get("/landing-preview", async (req, res) => {
     ).split(",")[0].trim();
     const now = Date.now();
     const THIRTY_MINUTES_MS = 30 * 60 * 1e3;
-    const cached = landingPreviewCache.get(clientIp);
-    if (cached && now - cached.timestamp < THIRTY_MINUTES_MS) {
+    const cached2 = landingPreviewCache.get(clientIp);
+    if (cached2 && now - cached2.timestamp < THIRTY_MINUTES_MS) {
       return res.json({
-        leads: cached.leads,
+        leads: cached2.leads,
         clientIp,
-        nextRotationInMs: THIRTY_MINUTES_MS - (now - cached.timestamp)
+        nextRotationInMs: THIRTY_MINUTES_MS - (now - cached2.timestamp)
       });
     }
     const randOffset = Math.floor(Math.random() * 3e6);
@@ -3227,8 +3294,7 @@ var savedListsRoutes_default = router4;
 import { Router as Router5 } from "express";
 
 // server/adminAnalytics.ts
-var customer = `COALESCE(u.is_super_admin, 0) = 0 AND COALESCE(u.role, '') <> 'superadmin'
-  AND u.email NOT IN ('alex@leadsarrow.io', 'alex@nexuslead.io')`;
+var customer = `COALESCE(u.is_super_admin, 0) = 0`;
 async function getCustomerActivity() {
   const db = await getDataSource();
   const [summary] = await db.query(`
@@ -3335,7 +3401,7 @@ router5.put("/users/:id", requireSuperAdminMiddleware, async (req, res) => {
     res.status(400).json({ error: err.message });
   }
 });
-router5.get("/stats", requireSuperAdminMiddleware, async (req, res) => {
+router5.get("/stats", requireDashboardPermission("overview"), async (req, res) => {
   res.set("Cache-Control", "no-store");
   try {
     if (req.query.scope === "activity") return res.json(await getCustomerActivity());
@@ -3346,7 +3412,7 @@ router5.get("/stats", requireSuperAdminMiddleware, async (req, res) => {
     res.status(503).json({ error: "Database analytics are temporarily unavailable." });
   }
 });
-router5.post("/leads/batch", requireSuperAdminMiddleware, async (req, res) => {
+router5.post("/leads/batch", requireDashboardPermission("ingestion"), async (req, res) => {
   try {
     const { leads, source, createList, listName } = req.body || {};
     const result = await batchInsertLeads(
@@ -3432,23 +3498,23 @@ router5.delete("/leads/:id", requireSuperAdminMiddleware, async (req, res) => {
   }
 });
 var activeIngestionJobs = /* @__PURE__ */ new Map();
-router5.get("/leads/upload-progress/:jobId", requireSuperAdminMiddleware, (req, res) => {
+router5.get("/leads/upload-progress/:jobId", requireDashboardPermission("ingestion"), (req, res) => {
   const job = activeIngestionJobs.get(req.params.jobId);
-  if (!job) {
+  if (!job || job.ownerId !== req.user.id && !req.user.isSuperAdmin) {
     return res.status(404).json({ error: "Ingestion task not found" });
   }
   res.json(job);
 });
-router5.post("/leads/upload-cancel/:jobId", requireSuperAdminMiddleware, (req, res) => {
+router5.post("/leads/upload-cancel/:jobId", requireDashboardPermission("ingestion"), (req, res) => {
   const job = activeIngestionJobs.get(req.params.jobId);
-  if (job) {
+  if (job && (job.ownerId === req.user.id || req.user.isSuperAdmin)) {
     job.cancelRequested = true;
     job.status = "cancelled";
     return res.json({ success: true, message: "Ingestion cancellation requested." });
   }
   res.status(404).json({ error: "Task not found" });
 });
-router5.post("/leads/upload-stream", requireSuperAdminMiddleware, async (req, res) => {
+router5.post("/leads/upload-stream", requireDashboardPermission("ingestion"), async (req, res) => {
   try {
     const { fileName, fileBase64, createList, listName } = req.body || {};
     if (!fileBase64) {
@@ -3457,6 +3523,7 @@ router5.post("/leads/upload-stream", requireSuperAdminMiddleware, async (req, re
     const jobId = `job_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const job = {
       jobId,
+      ownerId: req.user.id,
       fileName: fileName || "spreadsheet.xlsx",
       status: "parsing",
       processedRows: 0,
@@ -3741,7 +3808,7 @@ var PAGE_SEO_LIMITS = {
 };
 
 // server/seo.ts
-import { randomUUID } from "node:crypto";
+import { randomUUID as randomUUID2 } from "node:crypto";
 import { serializeJsonLd } from "@power-seo/core";
 import { createHeadTags } from "@power-seo/meta";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -3858,7 +3925,7 @@ async function writeBlogIndexSeo(input) {
 }
 async function writeSeoFile(file, settings) {
   await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID()}.tmp`;
+  const temporary = `${file}.${randomUUID2()}.tmp`;
   try {
     await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
     await rename(temporary, file);
@@ -4091,7 +4158,7 @@ async function listIndexableUrls(home) {
 
 // server/routes/seoRoutes.ts
 var router6 = Router6();
-router6.use(requireSuperAdminMiddleware, (req, res, next) => {
+router6.use(requireDashboardPermission("seo"), (req, res, next) => {
   if (req.user?.isDeactivated) {
     res.status(403).json({ error: "Account is deactivated.", isDeactivated: true });
     return;
@@ -4127,10 +4194,187 @@ router6.put("/", seoHandler((req) => {
 }));
 var seoRoutes_default = router6;
 
-// server/routes/blogRoutes.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+// server/routes/accessRoutes.ts
+import { randomUUID as randomUUID3 } from "node:crypto";
+import bcrypt2 from "bcryptjs";
 import { Router as Router7 } from "express";
 import { QueryFailedError as QueryFailedError3 } from "typeorm";
+var rolesRouter = Router7();
+var tasksRouter = Router7();
+var AccessError = class extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+};
+function action(operation, status = 200) {
+  return async (req, res) => {
+    try {
+      res.status(status).json(await operation(req));
+    } catch (error) {
+      if (error instanceof AccessError) return res.status(error.status).json({ error: error.message });
+      if (error instanceof QueryFailedError3 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+        return res.status(409).json({ error: "That role name or email already exists." });
+      }
+      console.error("[Roles and tasks]", error instanceof Error ? error.message : error);
+      res.status(500).json({ error: "This change could not be completed. Try again." });
+    }
+  };
+}
+function privateResponse(_req, res, next) {
+  res.set("Cache-Control", "no-store");
+  next();
+}
+function text(value, field, max, required = true) {
+  if (typeof value !== "string" || value.trim().length > max || required && !value.trim()) {
+    throw new AccessError(400, `Enter a valid ${field} (up to ${max} characters).`);
+  }
+  return value.trim();
+}
+function roleInput(body) {
+  const name = text(body?.name, "role name", 64);
+  if (name.toLowerCase().replace(/[^a-z0-9]/g, "") === "superadmin") {
+    throw new AccessError(400, "Superadmin is reserved for database-managed accounts.");
+  }
+  const permissions = dashboardPermissions(body?.permissions);
+  if (!Array.isArray(body?.permissions) || permissions.length !== body.permissions.length || permissions.some((key) => !Object.hasOwn(DASHBOARD_PERMISSIONS, key))) {
+    throw new AccessError(400, "Select valid dashboard permissions.");
+  }
+  return { name, permissions: JSON.stringify([...new Set(permissions)]) };
+}
+async function checkRole(manager, roleId) {
+  if (roleId === null) return null;
+  const id = text(roleId, "role", 36);
+  const [role] = await manager.query("SELECT id FROM dashboard_roles WHERE id = ? FOR UPDATE", [id]);
+  if (!role) throw new AccessError(404, "Role not found.");
+  return id;
+}
+async function checkAccount(manager, userId) {
+  const user = await manager.findOneBy(User, { id: userId });
+  if (!user) throw new AccessError(404, "Account not found.");
+  return user;
+}
+async function assignRole(manager, user, roleId) {
+  if (isDatabaseSuperadmin(user)) throw new AccessError(403, "Superadmin access is managed in the database.");
+  const id = await checkRole(manager, roleId);
+  if (id === null) {
+    await manager.query("DELETE FROM account_roles WHERE user_id = ?", [user.id]);
+  } else {
+    await manager.query(`
+      INSERT INTO account_roles (user_id, role_id) VALUES (?, ?)
+      ON DUPLICATE KEY UPDATE role_id = ?
+    `, [user.id, id, id]);
+  }
+}
+rolesRouter.use(privateResponse, requireSuperAdminMiddleware);
+rolesRouter.get("/", action(async () => {
+  const db = await getDataSource();
+  const [roles, users] = await Promise.all([
+    db.query("SELECT id, name, permissions FROM dashboard_roles ORDER BY name"),
+    db.query(`
+      SELECT u.id, u.name, u.email, u.is_super_admin AS isSuperAdmin, u.is_deactivated AS isDeactivated,
+             a.role_id AS roleId
+      FROM users u LEFT JOIN account_roles a ON a.user_id = u.id ORDER BY u.name, u.id
+    `)
+  ]);
+  return { roles: roles.map((role) => ({ ...role, permissions: dashboardPermissions(role.permissions) })), users };
+}));
+rolesRouter.post("/", action(async (req) => {
+  const { name, permissions } = roleInput(req.body);
+  const db = await getDataSource();
+  await db.query("INSERT INTO dashboard_roles (id, name, permissions) VALUES (?, ?, ?)", [randomUUID3(), name, permissions]);
+  return { success: true };
+}, 201));
+rolesRouter.put("/:id", action(async (req) => {
+  const { name, permissions } = roleInput(req.body);
+  const db = await getDataSource();
+  await db.transaction(async (manager) => {
+    const id = await checkRole(manager, req.params.id);
+    await manager.query("UPDATE dashboard_roles SET name = ?, permissions = ? WHERE id = ?", [name, permissions, id]);
+  });
+  return { success: true };
+}));
+rolesRouter.delete("/:id", action(async (req) => {
+  const db = await getDataSource();
+  const result = await db.query("DELETE FROM dashboard_roles WHERE id = ?", [req.params.id]);
+  if (!result.affectedRows) throw new AccessError(404, "Role not found.");
+  return { success: true };
+}));
+rolesRouter.put("/accounts/:id", action(async (req) => {
+  const db = await getDataSource();
+  await db.transaction(async (manager) => assignRole(manager, await checkAccount(manager, req.params.id), req.body?.roleId));
+  return { success: true };
+}));
+rolesRouter.post("/accounts", action(async (req) => {
+  const name = text(req.body?.name, "name", 255);
+  const email = text(req.body?.email, "email address", 255).toLowerCase();
+  const password = req.body?.password;
+  if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new AccessError(400, "Enter a valid email address.");
+  if (typeof password !== "string" || password.length < 12 || Buffer.byteLength(password) > 72 || !password.trim()) {
+    throw new AccessError(400, "Use a password with at least 12 characters and at most 72 bytes.");
+  }
+  if (isRetiredDemoPassword(password)) throw new AccessError(400, "Choose a different password.");
+  const passwordHash = await bcrypt2.hash(password, 10);
+  const db = await getDataSource();
+  await db.transaction(async (manager) => {
+    const user = manager.create(User, {
+      id: randomUUID3(),
+      name,
+      email,
+      passwordHash,
+      role: "Member",
+      isSuperAdmin: 0,
+      authProvider: "jwt"
+    });
+    await manager.insert(User, user);
+    await assignRole(manager, user, req.body?.roleId ?? null);
+  });
+  return { success: true };
+}, 201));
+var taskColumns = "t.id, t.title, t.description, t.created_at AS createdAt, t.completed_at AS completedAt";
+rolesRouter.get("/tasks/all", action(async () => {
+  const db = await getDataSource();
+  return { tasks: await db.query(`
+    SELECT ${taskColumns}, t.assignee_id AS assigneeId, u.name AS assigneeName
+    FROM workspace_tasks t JOIN users u ON u.id = t.assignee_id ORDER BY t.created_at DESC, t.id
+  `) };
+}));
+rolesRouter.post("/tasks", action(async (req) => {
+  const title = text(req.body?.title, "task title", 160);
+  const description = text(req.body?.description ?? "", "task details", 4e3, false);
+  const assignee = text(req.body?.assigneeId, "assignee", 64);
+  const db = await getDataSource();
+  const user = await checkAccount(db.manager, assignee);
+  if (user.isDeactivated) throw new AccessError(400, "Choose an active account.");
+  await db.query(
+    "INSERT INTO workspace_tasks (id, assignee_id, title, description) VALUES (?, ?, ?, ?)",
+    [randomUUID3(), user.id, title, description]
+  );
+  return { success: true };
+}, 201));
+tasksRouter.use(privateResponse, requireJwtMiddleware);
+tasksRouter.get("/", action(async (req) => {
+  const db = await getDataSource();
+  return { tasks: await db.query(`
+    SELECT ${taskColumns} FROM workspace_tasks t WHERE t.assignee_id = ?
+    ORDER BY t.completed_at IS NOT NULL, t.created_at DESC, t.id
+  `, [req.user.id]) };
+}));
+tasksRouter.put("/:id", action(async (req) => {
+  if (typeof req.body?.completed !== "boolean") throw new AccessError(400, "Choose a task status.");
+  const db = await getDataSource();
+  const result = await db.query(`
+    UPDATE workspace_tasks SET completed_at = IF(?, COALESCE(completed_at, CURRENT_TIMESTAMP), NULL)
+    WHERE id = ? AND assignee_id = ?
+  `, [req.body.completed, req.params.id, req.user.id]);
+  if (!result.affectedRows) throw new AccessError(404, "Task not found.");
+  return { success: true };
+}));
+
+// server/routes/blogRoutes.ts
+import { randomUUID as randomUUID4 } from "node:crypto";
+import { Router as Router8 } from "express";
+import { QueryFailedError as QueryFailedError4 } from "typeorm";
 
 // server/blogContent.ts
 import sanitizeHtml from "sanitize-html";
@@ -4206,9 +4450,9 @@ function validateBlocks(value, ids, level = 0) {
     ids.add(id);
     const props = { id };
     for (const [field, maxLength] of Object.entries(fields)) {
-      const text = block.props[field];
-      if (!isText(text, maxLength) || field === "url" && text !== "" && !blogWebUrl(text)) return null;
-      props[field] = field === "body" ? sanitizeHtml(text, richTextOptions) : text;
+      const text2 = block.props[field];
+      if (!isText(text2, maxLength) || field === "url" && text2 !== "" && !blogWebUrl(text2)) return null;
+      props[field] = field === "body" ? sanitizeHtml(text2, richTextOptions) : text2;
     }
     const options = BLOG_BLOCK_OPTIONS[block.type];
     for (const [field, choices] of Object.entries(options ?? {})) {
@@ -4263,8 +4507,8 @@ function hasPostContent(content) {
 }
 
 // server/routes/blogRoutes.ts
-var adminBlogRouter = Router7();
-var publicBlogRouter = Router7();
+var adminBlogRouter = Router8();
+var publicBlogRouter = Router8();
 function validRevision(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -4281,7 +4525,7 @@ function blogHandler(handler) {
     }
   };
 }
-adminBlogRouter.use(requireSuperAdminMiddleware, (req, res, next) => {
+adminBlogRouter.use(requireDashboardPermission("blog"), (req, res, next) => {
   if (req.user?.isDeactivated) {
     res.status(403).json({ error: "Account is deactivated.", isDeactivated: true });
     return;
@@ -4313,16 +4557,16 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
     return;
   }
   const canonical = new URL(`/blog/${slug}`, (await readPublicSeoSettings()).siteUrl).href;
-  const id = randomUUID2();
+  const id = randomUUID4();
   const data = {
     root: { props: details },
-    content: [{ type: "RichText", props: { id: `RichText-${randomUUID2()}`, body: "<p></p>" } }]
+    content: [{ type: "RichText", props: { id: `RichText-${randomUUID4()}`, body: "<p></p>" } }]
   };
   const db = await getDataSource();
   try {
     await db.query("INSERT INTO blog_posts (id, slug, draft_data) VALUES (?, ?, ?)", [id, slug, JSON.stringify(data)]);
   } catch (error) {
-    if (error instanceof QueryFailedError3 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+    if (error instanceof QueryFailedError4 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
       res.status(409).json({ error: "That slug is already in use. Posts in the Recycle Bin keep their URLs." });
       return;
     }
@@ -4436,7 +4680,7 @@ publicBlogRouter.get("/:slug", blogHandler(async (req, res) => {
 }));
 
 // server/routes/index.ts
-var apiRouter = Router8();
+var apiRouter = Router9();
 apiRouter.use("/auth", authRoutes_default);
 apiRouter.use("/leads/custom", customLeadsRoutes_default);
 apiRouter.use("/leads", leadsRoutes_default);
@@ -4444,6 +4688,8 @@ apiRouter.use("/lists", savedListsRoutes_default);
 apiRouter.use("/blog", publicBlogRouter);
 apiRouter.use("/admin/blog", adminBlogRouter);
 apiRouter.use("/admin/seo", seoRoutes_default);
+apiRouter.use("/admin/roles", rolesRouter);
+apiRouter.use("/tasks", tasksRouter);
 apiRouter.use("/admin", adminRoutes_default);
 var routes_default = apiRouter;
 
@@ -5391,12 +5637,11 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3e3;
   try {
     await initDatabaseSchema();
-    await ensureSuperAdminSeed();
     await runGlobalDailyCreditReplenishmentSweep();
     setInterval(() => {
       runGlobalDailyCreditReplenishmentSweep().catch((e) => console.error("[Daily Credit Sweep Error]:", e.message));
     }, 15 * 60 * 1e3);
-    console.log("MySQL B2B_database initialized, Superadmin account secured, and 24h Daily Credit replenishment job active.");
+    console.log("MySQL schema initialized and daily credit replenishment job active.");
   } catch (err) {
     console.error("Failed to initialize MySQL:", err.message);
   }

@@ -44,12 +44,9 @@ export function clearAuthSession() {
   sessionStorage.removeItem(STORAGE_USER_KEY);
 }
 
-export function saveRememberedCredentials({ email, password, rememberMe }) {
+export function saveRememberedCredentials({ email, rememberMe }) {
   if (rememberMe && email) {
-    localStorage.setItem(
-      STORAGE_REMEMBER_KEY,
-      JSON.stringify({ email, password: password || '', rememberMe: true })
-    );
+    localStorage.setItem(STORAGE_REMEMBER_KEY, JSON.stringify({ email, rememberMe: true }));
   } else {
     localStorage.removeItem(STORAGE_REMEMBER_KEY);
   }
@@ -58,24 +55,16 @@ export function saveRememberedCredentials({ email, password, rememberMe }) {
 export function getRememberedCredentials() {
   try {
     const raw = localStorage.getItem(STORAGE_REMEMBER_KEY);
-    if (!raw) {
-      return {
-        email: 'alex@leadsarrow.io',
-        password: 'LeadsArrow2026!',
-        rememberMe: true
-      };
+    if (raw) {
+      const { email, rememberMe, password } = JSON.parse(raw);
+      if (password !== undefined) saveRememberedCredentials({ email, rememberMe });
+      return { email, rememberMe };
     }
-    return JSON.parse(raw);
-  } catch {
-    return {
-      email: 'alex@leadsarrow.io',
-      password: 'LeadsArrow2026!',
-      rememberMe: true
-    };
-  }
+  } catch {}
+  return { email: '', rememberMe: true };
 }
 
-async function apiRequest(url, options = {}) {
+export async function apiRequest(url, options = {}) {
   const { authenticated = true, ...requestOptions } = options;
   const token = authenticated ? getStoredToken() : null;
   const headers = {

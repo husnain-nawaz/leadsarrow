@@ -40,8 +40,10 @@ export const updateCurrentUserProfile = createAsyncThunk(
 export const refreshCurrentUserProfile = createAsyncThunk(
   'auth/refreshCurrentUserProfile',
   async (_, { getState, rejectWithValue }) => {
+    const tokenAtRequest = getState().auth.token;
     try {
       const response = await fetchCurrentUserProfileApi();
+      if (getState().auth.token !== tokenAtRequest) return null;
       if (response?.user) {
         const { auth } = getState();
         persistAuthSession({
@@ -53,6 +55,10 @@ export const refreshCurrentUserProfile = createAsyncThunk(
       }
       return null;
     } catch (err) {
+      if (err.status === 401 && getState().auth.token === tokenAtRequest) {
+        clearAuthSession();
+        return { expiredSession: tokenAtRequest };
+      }
       return rejectWithValue(err.message);
     }
   }
@@ -128,10 +134,7 @@ export const loginWithGooglePopup = createAsyncThunk(
       const credential = await signInWithPopup(auth, googleProvider);
       const fbUser = credential.user;
       const response = await syncGoogleAuthWithBackendApi({
-        uid: fbUser.uid,
-        email: fbUser.email,
-        displayName: fbUser.displayName,
-        photoURL: fbUser.photoURL,
+        idToken: await fbUser.getIdToken(),
         rememberMe
       });
 
@@ -337,6 +340,11 @@ const authSlice = createSlice({
         state.error = action.payload;
       })
       .addCase(refreshCurrentUserProfile.fulfilled, (state, action) => {
+        if (action.payload?.expiredSession && state.token === action.payload.expiredSession) {
+          state.user = null;
+          state.token = null;
+          return;
+        }
         if (action.payload) {
           state.user = action.payload;
         }

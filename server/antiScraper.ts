@@ -1,4 +1,5 @@
 import { Request, Response, NextFunction } from 'express';
+import { isDatabaseSuperadmin } from '../src/data/access.js';
 
 // Track daily lead extraction volume per IP / User identifier
 interface UsageRecord {
@@ -50,18 +51,8 @@ function getTodayString(): string {
  * to an absolute maximum of 500 leads extracted per 24-hour day.
  */
 export function antiScraperProtectionMiddleware(req: any, res: Response, next: NextFunction) {
-  const isSuperAdmin = Boolean(
-    req.user && (
-      req.user.isSuperAdmin ||
-      req.user.is_super_admin ||
-      req.user.role === 'superadmin' ||
-      req.user.email === 'alex@leadsarrow.io' ||
-      req.user.email === 'alex@nexuslead.io'
-    )
-  );
-
   // Superadmins have unrestricted platform inspection
-  if (isSuperAdmin) {
+  if (isDatabaseSuperadmin(req.user)) {
     return next();
   }
 

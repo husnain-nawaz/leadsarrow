@@ -208,6 +208,31 @@ export async function initDatabaseSchema() {
       if (!alreadyMigrated) throw error;
     }
   }
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS dashboard_roles (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      name VARCHAR(64) NOT NULL UNIQUE,
+      permissions JSON NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS account_roles (
+      user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      role_id CHAR(36) NOT NULL,
+      FOREIGN KEY (role_id) REFERENCES dashboard_roles (id) ON DELETE CASCADE
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS workspace_tasks (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      assignee_id VARCHAR(64) NOT NULL,
+      title VARCHAR(160) NOT NULL,
+      description TEXT NOT NULL,
+      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      completed_at DATETIME NULL,
+      INDEX workspace_tasks_assignee (assignee_id, created_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log('TypeORM initialized schema connection.');
   return ds;
 }

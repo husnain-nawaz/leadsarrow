@@ -57,12 +57,6 @@ export default function LoginPage({ onExploreLanding }) {
     dispatch(loginWithGooglePopup({ rememberMe }));
   };
 
-  const handleQuickFillDemo = () => {
-    setEmail('alex@leadsarrow.io');
-    setPassword('LeadsArrow2026!');
-    dispatch(clearAuthError());
-  };
-
   return (
     <div className={`min-h-screen flex flex-col justify-between relative overflow-hidden transition-colors duration-200 ${
       isDark ? 'bg-slate-950 text-slate-100' : 'bg-slate-50 text-slate-900'
@@ -241,21 +235,6 @@ export default function LoginPage({ onExploreLanding }) {
                 </button>
               </div>
 
-              {/* Quick Fill Demo Button */}
-              {mode === 'login' && (
-                <button
-                  type="button"
-                  onClick={handleQuickFillDemo}
-                  className={`w-full mb-4 py-2 px-3 text-xs font-medium border rounded-lg transition-colors flex items-center justify-center gap-2 cursor-pointer ${
-                    isDark
-                      ? 'text-amber-300 bg-amber-500/10 hover:bg-amber-500/20 border-amber-500/25'
-                      : 'text-amber-800 bg-amber-50 hover:bg-amber-100 border-amber-300'
-                  }`}
-                >
-                  <Zap className={`w-3.5 h-3.5 ${isDark ? 'text-amber-400' : 'text-amber-600'}`} />
-                  <span>⚡ Quick Fill Superadmin Demo (1-Click)</span>
-                </button>
-              )}
 
               {/* One-Click Google Authentication */}
               <button
@@ -369,7 +348,7 @@ export default function LoginPage({ onExploreLanding }) {
                       required
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
-                      placeholder="alex@leadsarrow.io"
+                      placeholder="you@example.com"
                       className={`w-full pl-9 pr-3 py-2.5 text-xs border rounded-xl focus:outline-none focus:border-orange-500 transition-colors ${
                         isDark
                           ? 'bg-slate-950 border-slate-800 text-white placeholder:text-slate-600'

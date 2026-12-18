@@ -12,6 +12,8 @@ import {
 import { syncGoogleAuthWithBackendApi, persistAuthSession } from './services/api.js';
 
 import Navbar from './components/Navbar.jsx';
+import { canOpenAdminDashboard } from './data/access.js';
+import MyTasksPage from './components/pages/MyTasksPage.jsx';
 import FilterSidebar from './components/FilterSidebar.jsx';
 import AnalyticsBar from './components/AnalyticsBar.jsx';
 import LeadsTable from './components/LeadsTable.jsx';
@@ -40,7 +42,7 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
   const { user } = useSelector((state) => state.auth);
   const filters = useSelector((state) => state.filters);
   const [focusedSavedListId, setFocusedSavedListId] = useState(null);
-  const isSuperAdmin = Boolean(user && (user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io'));
+  const canOpenDashboard = canOpenAdminDashboard(user);
 
   useLayoutEffect(() => {
     const publishedTag = document.querySelector('meta[name="robots"]');
@@ -58,10 +60,10 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
 
   // If non-superadmin tries to access superadmin view, fallback to finder
   useEffect(() => {
-    if (activeView === 'superadmin' && !isSuperAdmin) {
+    if (activeView === 'superadmin' && !canOpenDashboard) {
       setActiveView('finder');
     }
-  }, [activeView, isSuperAdmin, setActiveView]);
+  }, [activeView, canOpenDashboard, setActiveView]);
 
   // Fetch B2B leads whenever any filter, sort, or pagination state changes in Redux
   useEffect(() => {
@@ -117,10 +119,7 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
       if (fbUser) {
         try {
           const synced = await syncGoogleAuthWithBackendApi({
-            uid: fbUser.uid,
-            email: fbUser.email,
-            displayName: fbUser.displayName,
-            photoURL: fbUser.photoURL,
+            idToken: await fbUser.getIdToken(),
             rememberMe: true
           });
           const mergedUser = { ...synced.user, uid: fbUser.uid };
@@ -188,8 +187,10 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
         <main className="flex-1 flex flex-col min-w-0">
           <CustomLeadsPage />
         </main>
+      ) : activeView === 'tasks' ? (
+        <main className="flex-1"><MyTasksPage key={user.id} /></main>
       ) : activeView === 'superadmin' ? (
-        isSuperAdmin ? (
+        canOpenDashboard ? (
           <main className="flex-1">
             <SuperadminPanel key={user.id} onBack={() => setActiveView('finder')} />
           </main>
@@ -228,7 +229,7 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
   );
 }
 
-const VALID_VIEWS = ['finder', 'lists', 'custom', 'superadmin', 'profile', 'schema'];
+const VALID_VIEWS = ['finder', 'lists', 'custom', 'superadmin', 'profile', 'schema', 'tasks'];
 
 function detectIsMobileApp() {
   if (typeof window === 'undefined') return false;

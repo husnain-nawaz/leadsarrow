@@ -57,6 +57,8 @@ import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
 import AdminOverview from './AdminOverview.jsx';
 import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 import BlogAdmin from './BlogAdmin.jsx';
+import RolesPanel from './RolesPanel.jsx';
+import { hasDashboardPermission, isDatabaseSuperadmin } from '../../data/access.js';
 
 const DEACTIVATION_PRESETS = [
   'Subscription payment overdue / payment method update required.',
@@ -76,34 +78,35 @@ const NAV_GROUPS = [
   {
     label: 'Dashboard',
     items: [
-      { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'seo', label: 'SEO', icon: Globe },
-      { id: 'blog', label: 'Blog', icon: FileText },
-      { id: 'puck', label: 'Puck Editor', icon: LayoutTemplate }
+      { id: 'overview', permission: 'overview', label: 'Overview', icon: LayoutDashboard },
+      { id: 'seo', permission: 'seo', label: 'SEO', icon: Globe },
+      { id: 'blog', permission: 'blog', label: 'Blog', icon: FileText },
+      { id: 'puck', permission: 'blog', label: 'Puck Editor', icon: LayoutTemplate },
+      { id: 'roles', label: 'Roles', icon: Shield }
     ]
   },
   { label: 'Accounts & plans', items: ACCOUNT_VIEWS },
   {
     label: 'Data ingestion',
     items: [
-      { id: 'csv', label: 'CSV / Excel', icon: FileSpreadsheet },
-      { id: 'sheets', label: 'Google Sheets', icon: Table },
-      { id: 'mysql', label: 'MySQL / SQL', icon: Server },
-      { id: 'manual', label: 'Manual Entry', icon: Plus }
+      { id: 'csv', permission: 'ingestion', label: 'CSV / Excel', icon: FileSpreadsheet },
+      { id: 'sheets', permission: 'ingestion', label: 'Google Sheets', icon: Table },
+      { id: 'mysql', permission: 'ingestion', label: 'MySQL / SQL', icon: Server },
+      { id: 'manual', permission: 'ingestion', label: 'Manual Entry', icon: Plus }
     ]
   }
 ];
 
-function getSavedSection(storageKey) {
+function getSavedSection(storageKey, user) {
   if (storageKey) {
     try {
       const savedSection = localStorage.getItem(storageKey);
-      if (NAV_GROUPS.some(({ items }) => items.some(({ id }) => id === savedSection))) {
+      if (NAV_GROUPS.some(({ items }) => items.some(({ id, permission }) => id === savedSection && hasDashboardPermission(user, permission)))) {
         return savedSection;
       }
     } catch {}
   }
-  return 'customers';
+  return isDatabaseSuperadmin(user) ? 'customers' : NAV_GROUPS.flatMap(({ items }) => items).find(({ permission }) => hasDashboardPermission(user, permission))?.id;
 }
 
 export default function SuperadminPanel({ onBack }) {
@@ -112,7 +115,13 @@ export default function SuperadminPanel({ onBack }) {
   const filters = useSelector((state) => state.filters);
 
   const sectionStorageKey = user?.id ? `leadsarrow_superadmin_section:${user.id}` : null;
-  const [section, setSection] = useState(() => getSavedSection(sectionStorageKey));
+  const isSuperadmin = isDatabaseSuperadmin(user);
+  const [selectedSection, setSection] = useState(() => getSavedSection(sectionStorageKey, user));
+  const navigation = NAV_GROUPS.map(({ label, items }) => ({
+    label, items: items.filter(({ permission }) => hasDashboardPermission(user, permission))
+  })).filter(({ items }) => items.length);
+  const section = navigation.some(({ items }) => items.some(({ id }) => id === selectedSection))
+    ? selectedSection : getSavedSection(sectionStorageKey, user);
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = React.useRef(null);
 
@@ -179,6 +188,7 @@ export default function SuperadminPanel({ onBack }) {
 
   // Load Admin Data on mount and setup real-time polling
   const loadAdminData = async () => {
+    if (!isSuperadmin) return;
     setLoadingUsers(true);
     try {
       const usersRes = await fetchAdminUsersApi();
@@ -191,6 +201,7 @@ export default function SuperadminPanel({ onBack }) {
   };
 
   useEffect(() => {
+    if (!isSuperadmin) return;
     loadAdminData();
 
     // Keep account lists and sidebar counts current.
@@ -204,7 +215,7 @@ export default function SuperadminPanel({ onBack }) {
     }, 5000);
 
     return () => clearInterval(pollInterval);
-  }, []);
+  }, [isSuperadmin]);
 
   // Poll active background ingestion job every 1.5 seconds
   useEffect(() => {
@@ -330,15 +341,7 @@ export default function SuperadminPanel({ onBack }) {
     }
   };
 
-  const isSuperAdminAccount = (u) => {
-    return Boolean(
-      u.isSuperAdmin ||
-      u.role === 'superadmin' ||
-      u.role === 'Superadmin' ||
-      u.email === 'alex@leadsarrow.io' ||
-      u.email === 'alex@nexuslead.io'
-    );
-  };
+  const isSuperAdminAccount = isDatabaseSuperadmin;
 
   const accountView = ACCOUNT_VIEWS.find(view => view.id === section);
   const adminCount = usersList.filter(isSuperAdminAccount).length;
@@ -915,14 +918,14 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="text-sm sm:text-base font-bold text-slate-900 dark:text-white font-display truncate">
-                Superadmin Mission Control
+                {isSuperadmin ? 'Superadmin Mission Control' : 'Staff dashboard'}
               </h1>
               <span className="px-2 py-0.5 rounded-full text-[9px] sm:text-[10px] font-extrabold uppercase tracking-wide bg-orange-500/20 text-orange-400 border border-orange-500/30 shrink-0">
-                Superadmin
+                {isSuperadmin ? 'Superadmin' : user.dashboardRole}
               </span>
             </div>
             <p className="text-[11px] sm:text-xs text-slate-500 dark:text-slate-400 truncate">
-              Manage logins, subscriptions, payments & data ingestion
+              {isSuperadmin ? 'Manage accounts, roles, and dashboard operations' : 'Manage your assigned dashboard sections'}
             </p>
           </div>
         </div>
@@ -1037,7 +1040,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
             aria-label="Superadmin navigation"
             className={`${menuOpen ? 'block' : 'hidden'} space-y-5 p-3 md:block md:py-5`}
           >
-            {NAV_GROUPS.map(({ label, items }) => (
+            {navigation.map(({ label, items }) => (
               <div key={label}>
                 <h2 className="mb-1 px-3 text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400">{label}</h2>
                 {items.map(({ id, label: itemLabel, icon: Icon }) => (
@@ -1070,6 +1073,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
         </aside>
 
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
+          {section === 'roles' && isSuperadmin && <RolesPanel />}
           {section === 'seo' && <SeoSettingsPanel />}
           {(section === 'blog' || section === 'puck') && (
             <BlogAdmin key={section} editorMode={section === 'puck'} />

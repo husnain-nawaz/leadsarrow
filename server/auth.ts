@@ -1,3 +1,7 @@
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { isDatabaseSuperadmin, hasDashboardPermission } from '../src/data/access.js';
+import { getDashboardRole } from './accessStore.ts';
+import { verifyFirebaseGoogleIdentity } from './firebaseIdentity.ts';
 import jwt from 'jsonwebtoken';
 import bcrypt from 'bcryptjs';
 import { getDataSource } from './dataSource.ts';
@@ -5,7 +9,14 @@ import { User } from './entities/User.ts';
 import { UserPurchase } from './entities/UserPurchase.ts';
 import { UserLogin } from './entities/UserLogin.ts';
 
-const JWT_SECRET = process.env.JWT_SECRET || 'leadsarrow-b2b-enterprise-jwt-secret-key-2026';
+const configuredSecret = process.env.JWT_SECRET;
+const sha256 = (value: string) => createHash('sha256').update(value).digest('hex');
+// Retire the signing key and password previously shipped with the demo.
+const JWT_SECRET = configuredSecret && sha256(configuredSecret) !== '609457a6433fd478b921c7f20fe3c3b970eed8f3eccf5ac336ef5cf7f7330606'
+  ? configuredSecret : randomBytes(32).toString('hex');
+export const isRetiredDemoPassword = (password: string) =>
+  sha256(password) === 'ed6023942a598f02120c276f2d0981c84e34d415d966d73661c948a40bd3f1d2';
+const AUTH_VERSION = 2;
 
 export const PLAN_LIMITS: Record<string, { name: string; limit: number; price: number; status: string }> = {
   free: { name: 'Free Starter', limit: 100, price: 0, status: 'free' },
@@ -23,7 +34,7 @@ export async function checkAndReplenishDailyCredits(user: User): Promise<User> {
 
   // If user has never been reset or >= 24 hours have passed since last replenishment
   if (!lastResetTime || (now - lastResetTime) >= TWENTY_FOUR_HOURS_MS) {
-    const isSuper = Boolean(user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io');
+    const isSuper = isDatabaseSuperadmin(user);
     const planKey = (user.planId || 'free').toLowerCase();
     const defaultLimit = isSuper ? 999999 : (PLAN_LIMITS[planKey]?.limit || 100);
     const targetLimit = (user.dailyCreditsLimit && user.dailyCreditsLimit > 0) ? user.dailyCreditsLimit : defaultLimit;
@@ -58,7 +69,7 @@ export async function runGlobalDailyCreditReplenishmentSweep() {
     await ds.query(`
       UPDATE users 
       SET daily_credits_limit = CASE 
-        WHEN plan_id = 'unlimited' OR is_super_admin = 1 OR role = 'superadmin' THEN 999999
+        WHEN plan_id = 'unlimited' OR is_super_admin = 1 THEN 999999
         WHEN plan_id = 'pro' THEN 10000
         WHEN plan_id = 'starter' THEN 2000
         ELSE 100
@@ -94,64 +105,16 @@ export async function runGlobalDailyCreditReplenishmentSweep() {
   }
 }
 
-export async function ensureSuperAdminSeed() {
-  const ds = await getDataSource();
-  const userRepo = ds.getRepository(User);
-  const purchaseRepo = ds.getRepository(UserPurchase);
-
-  const existing = await userRepo.findOne({ where: [{ email: 'alex@leadsarrow.io' }, { email: 'alex@nexuslead.io' }] });
-  if (!existing) {
-    const passwordHash = bcrypt.hashSync('LeadsArrow2026!', 10);
-    const superAdmin = userRepo.create({
-      id: 'usr_superadmin',
-      name: 'Alex Rivera (Superadmin)',
-      email: 'alex@leadsarrow.io',
-      passwordHash,
-      role: 'superadmin',
-      isSuperAdmin: 1,
-      isDeactivated: 0,
-      company: 'LeadsArrow Headquarters',
-      plan: 'Enterprise Unlimited',
-      planId: 'unlimited',
-      creditsRemaining: 999999,
-      dailyCreditsLimit: 999999,
-      creditsUsedToday: 0,
-      totalCreditsUsed: 0,
-      lastCreditResetAt: new Date(),
-      paymentStatus: 'paid',
-      amountPaid: 79.0,
-      totalPaid: 79.0,
-      authProvider: 'jwt',
-      lastLoginAt: new Date()
-    });
-    await userRepo.save(superAdmin);
-
-    // Initial superadmin invoice
-    const inv = purchaseRepo.create({
-      id: 'inv_root_001',
-      userId: 'usr_superadmin',
-      invoiceNumber: 'INV-2026-000001',
-      planName: 'Enterprise Unlimited',
-      planId: 'unlimited',
-      creditsGranted: 'Unlimited',
-      amount: 79.0,
-      currency: 'USD',
-      status: 'Completed',
-      paymentMethod: 'Mastercard root'
-    });
-    await purchaseRepo.save(inv);
-  }
-}
-
 export function issueJwtToken(user: any, rememberMe = true) {
   const expiresIn = rememberMe ? '30d' : '24h';
-  const isSuper = Boolean(user.is_super_admin || user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io');
+  const isSuper = isDatabaseSuperadmin(user);
   return jwt.sign(
     {
       sub: user.id,
+      authVersion: AUTH_VERSION,
       email: user.email,
       name: user.name,
-      role: isSuper ? 'superadmin' : user.role || 'Revenue Operations',
+      role: isSuper ? 'superadmin' : user.role?.toLowerCase() === 'superadmin' ? 'Member' : user.role || 'Revenue Operations',
       isSuperAdmin: isSuper,
       plan: user.plan || 'Free Starter',
       planId: user.plan_id || user.planId || 'free',
@@ -165,7 +128,7 @@ export function issueJwtToken(user: any, rememberMe = true) {
 }
 
 export function sanitizeUser(u: any, purchases: any[] = [], logins: any[] = []) {
-  const isSuper = Boolean(u.is_super_admin || u.isSuperAdmin || u.role === 'superadmin' || u.email === 'alex@leadsarrow.io' || u.email === 'alex@nexuslead.io');
+  const isSuper = isDatabaseSuperadmin(u);
   const lastReset = u.last_credit_reset_at || u.lastCreditResetAt;
   const lastResetDate = lastReset ? new Date(lastReset) : new Date(u.created_at || u.createdAt || Date.now());
   const nextResetDate = new Date(lastResetDate.getTime() + 24 * 60 * 60 * 1000);
@@ -176,7 +139,7 @@ export function sanitizeUser(u: any, purchases: any[] = [], logins: any[] = []) 
     id: u.id,
     name: u.name,
     email: u.email,
-    role: isSuper ? 'superadmin' : u.role || 'Revenue Operations',
+    role: isSuper ? 'superadmin' : u.role?.toLowerCase() === 'superadmin' ? 'Member' : u.role || 'Revenue Operations',
     isSuperAdmin: isSuper,
     company: u.company || 'Growth Workspace',
     plan: u.plan || 'Free Starter',
@@ -254,7 +217,7 @@ export async function getUserWithHistory(userId: string) {
     device: row.device
   }));
 
-  return sanitizeUser(user, mappedPurchases, mappedLogins);
+  return withDashboardRole(sanitizeUser(user, mappedPurchases, mappedLogins));
 }
 
 export async function recordLoginSession(userId: string, req: any) {
@@ -282,7 +245,7 @@ export async function recordLoginSession(userId: string, req: any) {
 
 export async function registerJwtUser({ name, email, password, company, rememberMe = true }: any, req: any) {
   const normalizedEmail = String(email || '').trim().toLowerCase();
-  if (!normalizedEmail || !password || password.length < 6) {
+  if (!normalizedEmail || typeof password !== 'string' || password.length < 6) {
     throw new Error('Valid email and a password of at least 6 characters are required.');
   }
 
@@ -294,7 +257,8 @@ export async function registerJwtUser({ name, email, password, company, remember
     throw new Error('An account with this email already exists. Please sign in.');
   }
 
-  const id = `usr_${Date.now()}`;
+  const id = randomUUID();
+  if (isRetiredDemoPassword(password)) throw new Error('Choose a different password.');
   const passwordHash = bcrypt.hashSync(password, 10);
   const userName = String(name || normalizedEmail.split('@')[0]).trim();
   const userCompany = String(company || 'Growth Team').trim();
@@ -322,7 +286,7 @@ export async function registerJwtUser({ name, email, password, company, remember
     lastLoginAt: new Date()
   });
 
-  await userRepo.save(newUser);
+  await userRepo.insert(newUser);
 
   const fullUser = await getUserWithHistory(id);
   if (req) await recordLoginSession(id, req);
@@ -349,8 +313,13 @@ export async function loginJwtUser({ email, password, rememberMe = true }: any, 
     throw new Error('Your account has been deactivated by an administrator. Please contact support.');
   }
 
-  if (!user.passwordHash || !bcrypt.compareSync(String(password || ''), user.passwordHash)) {
+  const submittedPassword = String(password || '');
+  if (!user.passwordHash || !bcrypt.compareSync(submittedPassword, user.passwordHash)) {
     throw new Error('Invalid email or password.');
+  }
+
+  if (isRetiredDemoPassword(submittedPassword)) {
+    throw new Error('The demo password has been retired. Use verified Google sign-in or reset the password.');
   }
 
   if (req) await recordLoginSession(user.id, req);
@@ -364,8 +333,10 @@ export async function loginJwtUser({ email, password, rememberMe = true }: any, 
   };
 }
 
-export async function loginOrSyncGoogleUser({ uid, email, displayName, photoURL, rememberMe = true }: any, req: any) {
-  const normalizedEmail = String(email || '').trim().toLowerCase();
+export async function loginOrSyncGoogleUser({ idToken, rememberMe = true }: any, req: any) {
+  const identity = await verifyFirebaseGoogleIdentity(idToken);
+  const { sub: uid, name: displayName, picture: photoURL } = identity;
+  const normalizedEmail = identity.email.trim().toLowerCase();
   if (!normalizedEmail) {
     throw new Error('Google profile did not provide an email address.');
   }
@@ -374,12 +345,12 @@ export async function loginOrSyncGoogleUser({ uid, email, displayName, photoURL,
   const userRepo = ds.getRepository(User);
 
   const existing = await userRepo.findOne({
-    where: [{ email: normalizedEmail }, ...(uid ? [{ id: uid }] : [])]
+    where: { email: normalizedEmail }
   });
 
   let userId: string;
   if (!existing) {
-    userId = uid || `google_${Date.now()}`;
+    userId = uid;
     const name = displayName || normalizedEmail.split('@')[0];
     const company = normalizedEmail.split('@')[1] || 'Google Workspace';
 
@@ -406,7 +377,7 @@ export async function loginOrSyncGoogleUser({ uid, email, displayName, photoURL,
       photoUrl: photoURL || null,
       lastLoginAt: new Date()
     });
-    await userRepo.save(newUser);
+    await userRepo.insert(newUser);
   } else {
     if (existing.isDeactivated) {
       throw new Error('Your account has been deactivated by an administrator. Please contact support.');
@@ -494,14 +465,27 @@ export async function upgradeUserPlan(userIdOrEmail: string, targetPlanId: strin
   };
 }
 
+async function withDashboardRole(user: ReturnType<typeof sanitizeUser>) {
+  let role = null;
+  if (!user.isSuperAdmin && !user.isDeactivated) {
+    try {
+      role = await getDashboardRole(user.id);
+    } catch (error) {
+      console.error('Unable to read dashboard role:', error instanceof Error ? error.message : error);
+    }
+  }
+  return { ...user, dashboardRole: role?.name ?? null, dashboardPermissions: role?.permissions ?? [] };
+}
+
 export async function verifyJwtTokenAsync(token: string) {
   try {
-    const decoded: any = jwt.verify(token, JWT_SECRET);
+    const decoded = jwt.verify(token, JWT_SECRET, { algorithms: ['HS256'] });
+    if (typeof decoded === 'string' || decoded.authVersion !== AUTH_VERSION || typeof decoded.sub !== 'string') return null;
     const ds = await getDataSource();
     const userRepo = ds.getRepository(User);
 
     const user = await userRepo.findOne({
-      where: [{ id: decoded.sub }, { email: decoded.email }]
+      where: { id: decoded.sub }
     });
 
     if (user) {
@@ -509,7 +493,7 @@ export async function verifyJwtTokenAsync(token: string) {
         return sanitizeUser(user);
       }
       await checkAndReplenishDailyCredits(user);
-      return sanitizeUser(user);
+      return withDashboardRole(sanitizeUser(user));
     }
     return null;
   } catch {
@@ -532,7 +516,7 @@ export async function requireJwtMiddleware(req: any, res: any, next: any) {
     return res.status(401).json({ error: 'Authentication required. Please sign in.' });
   }
   const token = authHeader.slice(7);
-  const user = await verifyJwtTokenAsync(token);
+  const user = req.user ?? await verifyJwtTokenAsync(token);
   if (!user) {
     return res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
   }
@@ -546,23 +530,16 @@ export async function requireJwtMiddleware(req: any, res: any, next: any) {
   next();
 }
 
-export async function requireSuperAdminMiddleware(req: any, res: any, next: any) {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ error: 'Authentication required. Please sign in as superadmin.' });
-  }
-  const token = authHeader.slice(7);
-  const user = await verifyJwtTokenAsync(token);
-  if (!user) {
-    return res.status(401).json({ error: 'Invalid or expired session. Please sign in again.' });
-  }
-  const isSuper = user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io';
-  if (!isSuper) {
-    return res.status(403).json({ error: 'Access denied: Superadmin privileges required.' });
-  }
-  req.user = user;
-  next();
+export function requireDashboardPermission(permission?: string) {
+  return (req: any, res: any, next: any) => requireJwtMiddleware(req, res, () => {
+    if (!hasDashboardPermission(req.user, permission)) {
+      return res.status(403).json({ error: 'This account does not have access to that dashboard feature.' });
+    }
+    next();
+  });
 }
+
+export const requireSuperAdminMiddleware = requireDashboardPermission();
 
 export async function decrementUserCreditsInDb(userId: string, amount: number) {
   if (!userId || amount <= 0) return null;
@@ -575,8 +552,8 @@ export async function decrementUserCreditsInDb(userId: string, amount: number) {
   await checkAndReplenishDailyCredits(user);
 
   // Unlimited / superadmin plans do not decrement credits
-  if (user.isSuperAdmin || user.role === 'superadmin' || user.planId === 'unlimited' || user.email === 'alex@leadsarrow.io') {
-    return sanitizeUser(user);
+  if (isDatabaseSuperadmin(user) || user.planId === 'unlimited') {
+    return withDashboardRole(sanitizeUser(user));
   }
 
   const currentRem = user.creditsRemaining ?? user.dailyCreditsLimit ?? 100;
@@ -591,7 +568,7 @@ export async function decrementUserCreditsInDb(userId: string, amount: number) {
   });
 
   const updated = await userRepo.findOne({ where: { id: user.id } });
-  return updated ? sanitizeUser(updated) : null;
+  return updated ? withDashboardRole(sanitizeUser(updated)) : null;
 }
 
 export async function updateSelfProfile(userId: string, data: { name?: string; company?: string; photoUrl?: string; currentPassword?: string; newPassword?: string }) {
@@ -675,6 +652,7 @@ export async function updateSelfProfile(userId: string, data: { name?: string; c
     if (data.newPassword.length < 6) {
       throw new Error('New password must be at least 6 characters long.');
     }
+    if (isRetiredDemoPassword(data.newPassword)) throw new Error('Choose a different password.');
     updates.passwordHash = bcrypt.hashSync(data.newPassword, 10);
   }
 
@@ -747,7 +725,7 @@ export async function updateUserByAdmin(userId: string, updates: any = {}) {
   }
 
   // Root Superadmin Protection: Immutable
-  if (user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io') {
+  if (isDatabaseSuperadmin(user)) {
     throw new Error('Superadmin account is protected and cannot be edited or modified.');
   }
 
@@ -795,9 +773,8 @@ export async function updateUserByAdmin(userId: string, updates: any = {}) {
     }
   }
 
-  if (updates.role !== undefined) {
-    updatePayload.role = updates.role;
-    updatePayload.isSuperAdmin = updates.role === 'superadmin' ? 1 : 0;
+  if (updates.role !== undefined || updates.isSuperAdmin !== undefined || updates.is_super_admin !== undefined) {
+    throw new Error('Use Roles to manage dashboard access.');
   }
 
   if (updates.isDeactivated !== undefined) {
