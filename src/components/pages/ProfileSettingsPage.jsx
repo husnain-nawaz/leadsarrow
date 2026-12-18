@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { updateCurrentUserProfile, openUpgradeModal } from '../../store/authSlice.js';
 import { PRESET_AVATARS } from '../../data/avatars.js';
+import PasswordInput from '../PasswordInput.jsx';
 
 export default function ProfileSettingsPage({ onBack }) {
   const dispatch = useDispatch();
@@ -618,56 +619,56 @@ export default function ProfileSettingsPage({ onBack }) {
 
                 {/* Current Password */}
                 <div>
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                  <label htmlFor="settings-current-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                     Current Password <span className="text-slate-400 dark:text-slate-500 font-normal">(Leave empty if signed up via Google)</span>
                   </label>
-                  <div className="relative">
-                    <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />
-                    <input
-                      type="password"
-                      value={currentPassword}
-                      onChange={(e) => setCurrentPassword(e.target.value)}
-                      placeholder="Enter current password"
-                      className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
-                    />
-                  </div>
+                  <PasswordInput
+                    id="settings-current-password"
+                    autoComplete="current-password"
+                    visibilityLabel="current password"
+                    leadingIcon={<Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />}
+                    value={currentPassword}
+                    onChange={(e) => setCurrentPassword(e.target.value)}
+                    placeholder="Enter current password"
+                    className="w-full pl-9 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
+                  />
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                   {/* New Password */}
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="settings-new-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       New Password
                     </label>
-                    <div className="relative">
-                      <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />
-                      <input
-                        type="password"
-                        value={newPassword}
-                        onChange={(e) => setNewPassword(e.target.value)}
-                        placeholder="At least 6 characters"
-                        required
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
-                      />
-                    </div>
+                    <PasswordInput
+                      id="settings-new-password"
+                      autoComplete="new-password"
+                      visibilityLabel="new password"
+                      leadingIcon={<Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />}
+                      value={newPassword}
+                      onChange={(e) => setNewPassword(e.target.value)}
+                      placeholder="At least 6 characters"
+                      required
+                      className="w-full pl-9 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
+                    />
                   </div>
 
                   {/* Confirm Password */}
                   <div>
-                    <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+                    <label htmlFor="settings-confirm-password" className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
                       Confirm New Password
                     </label>
-                    <div className="relative">
-                      <Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />
-                      <input
-                        type="password"
-                        value={confirmPassword}
-                        onChange={(e) => setConfirmPassword(e.target.value)}
-                        placeholder="Re-type new password"
-                        required
-                        className="w-full pl-9 pr-3 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
-                      />
-                    </div>
+                    <PasswordInput
+                      id="settings-confirm-password"
+                      autoComplete="new-password"
+                      visibilityLabel="confirm new password"
+                      leadingIcon={<Lock className="absolute left-3 top-2.5 w-4 h-4 text-slate-400 dark:text-slate-500" />}
+                      value={confirmPassword}
+                      onChange={(e) => setConfirmPassword(e.target.value)}
+                      placeholder="Re-type new password"
+                      required
+                      className="w-full pl-9 py-2 text-xs bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 text-slate-900 dark:text-white"
+                    />
                   </div>
                 </div>
 

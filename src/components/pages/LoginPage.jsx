@@ -22,6 +22,7 @@ import {
   clearAuthError
 } from '../../store/authSlice.js';
 import { useTheme } from '../../context/ThemeContext.jsx';
+import PasswordInput from '../PasswordInput.jsx';
 
 export default function LoginPage({ onExploreLanding }) {
   const dispatch = useDispatch();
@@ -359,24 +360,24 @@ export default function LoginPage({ onExploreLanding }) {
                 </div>
 
                 <div>
-                  <label className={`block text-xs font-medium mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
+                  <label htmlFor="login-password" className={`block text-xs font-medium mb-1.5 ${isDark ? 'text-slate-300' : 'text-slate-700'}`}>
                     Password
                   </label>
-                  <div className="relative">
-                    <Lock className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••••••"
-                      className={`w-full pl-9 pr-3 py-2.5 text-xs border rounded-xl focus:outline-none focus:border-orange-500 transition-colors ${
-                        isDark
-                          ? 'bg-slate-950 border-slate-800 text-white placeholder:text-slate-600'
-                          : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
-                      }`}
-                    />
-                  </div>
+                  <PasswordInput
+                    key={mode}
+                    id="login-password"
+                    autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                    leadingIcon={<Lock className={`w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 ${isDark ? 'text-slate-500' : 'text-slate-400'}`} />}
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="••••••••••••"
+                    className={`w-full pl-9 py-2.5 text-xs border rounded-xl focus:outline-none focus:border-orange-500 transition-colors ${
+                      isDark
+                        ? 'bg-slate-950 border-slate-800 text-white placeholder:text-slate-600'
+                        : 'bg-slate-50 border-slate-300 text-slate-900 placeholder:text-slate-400'
+                    }`}
+                  />
                 </div>
 
                 {/* Remember Login Credentials */}

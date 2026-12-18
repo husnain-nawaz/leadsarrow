@@ -9,6 +9,7 @@ import {
   clearAuthError
 } from '../../store/authSlice.js';
 import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
+import PasswordInput from '../PasswordInput.jsx';
 
 export default function AuthModal() {
   const dispatch = useDispatch();
@@ -221,20 +222,20 @@ export default function AuthModal() {
             </div>
 
             <div>
-              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
+              <label htmlFor="auth-modal-password" className="block text-xs font-medium text-slate-700 dark:text-slate-300 mb-1">
                 Password
               </label>
-              <div className="relative">
-                <Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
-                <input
-                  type="password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••••••"
-                  className="w-full pl-9 pr-3 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-orange-600 transition-colors"
-                />
-              </div>
+              <PasswordInput
+                key={mode}
+                id="auth-modal-password"
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                leadingIcon={<Lock className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />}
+                required
+                value={password}
+                onChange={(e) => setPassword(e.target.value)}
+                placeholder="••••••••••••"
+                className="w-full pl-9 py-2 text-xs bg-slate-50 dark:bg-slate-800 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-orange-600 transition-colors"
+              />
             </div>
 
             {/* Remember Login Credentials Checkbox */}

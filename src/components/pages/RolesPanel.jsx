@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { DASHBOARD_PERMISSIONS } from '../../data/access.js';
+import PasswordInput from '../PasswordInput.jsx';
 import { assignRole, assignTask, createStaffAccount, deleteRole, getAssignedTasks, getRoles, saveRole } from '../../services/accessApi.js';
 
 const panel = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950';
@@ -124,7 +125,20 @@ export default function RolesPanel() {
           <div className="grid gap-3 sm:grid-cols-2">
             <label className="block text-sm">Name<input className={input} autoComplete="name" value={account.name} required maxLength={255} onChange={(event) => setAccount({ ...account, name: event.target.value })} /></label>
             <label className="block text-sm">Email<input className={input} type="email" autoComplete="off" value={account.email} required maxLength={255} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>
-            <label className="block text-sm">Initial password<input className={input} type="password" autoComplete="new-password" value={account.password} required minLength={12} maxLength={72} onChange={(event) => setAccount({ ...account, password: event.target.value })} /></label>
+            <div>
+              <label className="block text-sm" htmlFor="staff-initial-password">Initial password</label>
+              <PasswordInput
+                id="staff-initial-password"
+                className={input}
+                autoComplete="new-password"
+                visibilityLabel="initial password"
+                value={account.password}
+                required
+                minLength={12}
+                maxLength={72}
+                onChange={(event) => setAccount({ ...account, password: event.target.value })}
+              />
+            </div>
             <label className="block text-sm">Assigned role<select className={input} value={account.roleId} onChange={(event) => setAccount({ ...account, roleId: event.target.value })}><RoleOptions roles={roles} /></select></label>
           </div>
           <button className={primary} disabled={pending}>Create account</button>
