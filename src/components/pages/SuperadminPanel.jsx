@@ -94,12 +94,25 @@ const NAV_GROUPS = [
   }
 ];
 
+function getSavedSection(storageKey) {
+  if (storageKey) {
+    try {
+      const savedSection = localStorage.getItem(storageKey);
+      if (NAV_GROUPS.some(({ items }) => items.some(({ id }) => id === savedSection))) {
+        return savedSection;
+      }
+    } catch {}
+  }
+  return 'customers';
+}
+
 export default function SuperadminPanel({ onBack }) {
   const dispatch = useDispatch();
   const { user } = useSelector((state) => state.auth);
   const filters = useSelector((state) => state.filters);
 
-  const [section, setSection] = useState('customers');
+  const sectionStorageKey = user?.id ? `leadsarrow_superadmin_section:${user.id}` : null;
+  const [section, setSection] = useState(() => getSavedSection(sectionStorageKey));
   const [menuOpen, setMenuOpen] = useState(false);
   const menuButton = React.useRef(null);
 
@@ -1034,6 +1047,11 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                     aria-current={section === id ? 'page' : undefined}
                     onClick={() => {
                       setSection(id);
+                      if (sectionStorageKey) {
+                        try {
+                          localStorage.setItem(sectionStorageKey, id);
+                        } catch {}
+                      }
                       setMenuOpen(false);
                       if (menuOpen) menuButton.current?.focus();
                     }}

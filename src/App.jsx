@@ -177,7 +177,7 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
       ) : activeView === 'superadmin' ? (
         isSuperAdmin ? (
           <main className="flex-1">
-            <SuperadminPanel onBack={() => setActiveView('finder')} />
+            <SuperadminPanel key={user.id} onBack={() => setActiveView('finder')} />
           </main>
         ) : (
           <div className="flex-1 flex min-w-0">
