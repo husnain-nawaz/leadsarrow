@@ -76,7 +76,8 @@ export function getRememberedCredentials() {
 }
 
 async function apiRequest(url, options = {}) {
-  const token = getStoredToken();
+  const { authenticated = true, ...requestOptions } = options;
+  const token = authenticated ? getStoredToken() : null;
   const headers = {
     'Content-Type': 'application/json',
     ...(options.headers || {})
@@ -86,7 +87,7 @@ async function apiRequest(url, options = {}) {
   }
 
   const response = await fetch(url, {
-    ...options,
+    ...requestOptions,
     headers
   });
 
@@ -101,9 +102,38 @@ async function apiRequest(url, options = {}) {
         window.dispatchEvent(new CustomEvent('leadsarrow_account_deactivated', { detail: data }));
       }
     }
-    throw new Error(data.error || `Request failed with status ${response.status}`);
+    const error = new Error(data.error || `Request failed with status ${response.status}`);
+    error.status = response.status;
+    throw error;
   }
   return data;
+}
+
+export function fetchAdminBlogPostsApi(signal) {
+  return apiRequest('/api/admin/blog', { signal });
+}
+
+export function createBlogPostApi(post) {
+  return apiRequest('/api/admin/blog', { method: 'POST', body: JSON.stringify(post) });
+}
+
+export function fetchAdminBlogPostApi(id) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}`);
+}
+
+export function saveBlogPostApi(id, update) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(update)
+  });
+}
+
+export function fetchPublishedBlogPostsApi(signal) {
+  return apiRequest('/api/blog', { authenticated: false, signal });
+}
+
+export function fetchPublishedBlogPostApi(slug, signal) {
+  return apiRequest(`/api/blog/${encodeURIComponent(slug)}`, { authenticated: false, signal });
 }
 
 export async function fetchLeadsFromServer(filters) {

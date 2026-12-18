@@ -55,6 +55,7 @@ import { fetchSavedLists } from '../../store/savedListsSlice.js';
 import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
 import AdminOverview from './AdminOverview.jsx';
 import SeoSettingsPanel from './SeoSettingsPanel.jsx';
+import BlogAdmin from './BlogAdmin.jsx';
 
 const DEACTIVATION_PRESETS = [
   'Subscription payment overdue / payment method update required.',
@@ -75,7 +76,8 @@ const NAV_GROUPS = [
     label: 'Dashboard',
     items: [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
-      { id: 'seo', label: 'SEO', icon: Globe }
+      { id: 'seo', label: 'SEO', icon: Globe },
+      { id: 'blog', label: 'Blog', icon: FileText }
     ]
   },
   { label: 'Accounts & plans', items: ACCOUNT_VIEWS },
@@ -1049,6 +1051,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
 
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
           {section === 'seo' && <SeoSettingsPanel />}
+          {section === 'blog' && <BlogAdmin />}
           {section === 'overview' && <AdminOverview refresh={overviewRefresh} />}
 
           {accountView && (

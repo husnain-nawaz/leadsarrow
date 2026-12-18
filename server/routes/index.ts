@@ -4,6 +4,7 @@ import customLeadsRouter from './customLeadsRoutes.ts';
 import leadsRouter from './leadsRoutes.ts';
 import savedListsRouter from './savedListsRoutes.ts';
 import adminRouter from './adminRoutes.ts';
+import { adminBlogRouter, publicBlogRouter } from './blogRoutes.ts';
 
 const apiRouter = Router();
 
@@ -12,6 +13,8 @@ apiRouter.use('/auth', authRouter);
 apiRouter.use('/leads/custom', customLeadsRouter);
 apiRouter.use('/leads', leadsRouter);
 apiRouter.use('/lists', savedListsRouter);
+apiRouter.use('/blog', publicBlogRouter);
+apiRouter.use('/admin/blog', adminBlogRouter);
 apiRouter.use('/admin', adminRouter);
 
 export default apiRouter;

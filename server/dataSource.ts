@@ -185,6 +185,18 @@ export async function getDataSource(): Promise<DataSource> {
 
 export async function initDatabaseSchema() {
   const ds = await getDataSource();
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS blog_posts (
+      id CHAR(36) NOT NULL PRIMARY KEY,
+      slug VARCHAR(120) NOT NULL UNIQUE,
+      draft_data JSON NOT NULL,
+      published_data JSON NULL,
+      revision INT UNSIGNED NOT NULL DEFAULT 1,
+      published_at DATETIME NULL,
+      updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+      INDEX blog_published_at (published_at)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log('TypeORM initialized schema connection.');
   return ds;
 }

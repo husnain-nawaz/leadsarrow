@@ -83,6 +83,14 @@ test('published settings control the homepage, crawler files and native app entr
   assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g), ['<loc>https://example.test/</loc>']);
   assert.match(await (await get('/robots.txt')).text(), /Sitemap: https:\/\/example\.test\/sitemap.xml/);
   assert.match(await (await get('/?app=android')).text(), /content="noindex, follow"/);
+  for (const pathname of ['/blog', '/blog/example-post']) {
+    const response = await get(pathname);
+    assert.equal(response.status, 200);
+    const blogHtml = await response.text();
+    assert.match(blogHtml, /<title>LeadsArrow Blog<\/title>/);
+    assert.match(blogHtml, /<script[^>]+src="\/assets\//);
+    assert.doesNotMatch(blogHtml, /id="public-landing"/);
+  }
   assert.equal((await get('/missing-page')).status, 404);
 
   await writeSeoSettings({ ...settings, indexable: false });

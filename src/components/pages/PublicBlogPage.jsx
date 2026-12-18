@@ -1,0 +1,89 @@
+import React, { useEffect, useState } from 'react';
+import { Render } from '@puckeditor/core/rsc';
+import { ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { fetchPublishedBlogPostApi, fetchPublishedBlogPostsApi } from '../../services/api.js';
+import { blogPuckConfig } from './blogPuckConfig.jsx';
+
+const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'long' });
+
+function PublishedDate({ value }) {
+  return <time dateTime={value} className="text-sm text-slate-500 dark:text-slate-400">{dateFormat.format(new Date(value))}</time>;
+}
+
+export default function PublicBlogPage({ slug }) {
+  const [result, setResult] = useState(null);
+  const [problem, setProblem] = useState(null);
+  const [retry, setRetry] = useState(0);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const request = slug ? fetchPublishedBlogPostApi(slug, controller.signal) : fetchPublishedBlogPostsApi(controller.signal);
+    request.then(setResult).catch((error) => {
+      if (!controller.signal.aborted) setProblem(error);
+    });
+    return () => controller.abort();
+  }, [slug, retry]);
+
+  const title = result?.post?.data.root.props.title;
+  useEffect(() => {
+    const previousTitle = document.title;
+    document.title = title ? `${title} | LeadsArrow Blog` : 'LeadsArrow Blog';
+    return () => { document.title = previousTitle; };
+  }, [title]);
+
+  return (
+    <div className="min-h-screen bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <header className="border-b border-slate-200 dark:border-slate-800">
+        <div className="mx-auto flex max-w-6xl items-center justify-between gap-4 px-5 py-4 sm:px-8">
+          <a href="/" className="flex items-center gap-2 text-lg font-bold tracking-tight font-display">
+            <span className="size-2.5 rounded-full bg-orange-500" />
+            <span><span className="text-orange-600 dark:text-orange-400">Leads</span>Arrow</span>
+          </a>
+          <a href="/blog" className="rounded-lg px-3 py-1.5 text-sm font-semibold text-orange-700 hover:bg-orange-50 dark:text-orange-400 dark:hover:bg-slate-900">Blog</a>
+        </div>
+      </header>
+
+      {slug ? (
+        <main className="mx-auto max-w-3xl">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-5 pt-8 sm:px-8">
+            <a href="/blog" className="inline-flex items-center gap-1.5 text-sm font-semibold text-orange-700 hover:underline dark:text-orange-400">
+              <ArrowLeft aria-hidden="true" size={16} /> All posts
+            </a>
+            {result?.post && <PublishedDate value={result.post.publishedAt} />}
+          </div>
+          {result?.post && <article><Render config={blogPuckConfig} data={result.post.data} /></article>}
+          {problem?.status === 404 && <h1 className="px-5 py-10 text-3xl font-bold sm:px-8">Post not found</h1>}
+        </main>
+      ) : (
+        <main className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 sm:pt-16">
+          <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">LeadsArrow Blog</h1>
+          {result?.posts.length === 0 && <p className="mt-8 border-t border-slate-200 py-6 text-slate-600 dark:border-slate-800 dark:text-slate-400">No posts have been published yet.</p>}
+          {result?.posts.length > 0 && (
+            <ul className="mt-8 grid gap-4 border-t border-slate-200 pt-6 sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800">
+              {result.posts.map((post) => (
+                <li key={post.slug}>
+                  <a href={`/blog/${post.slug}`} className="group block h-full rounded-xl border border-slate-200 p-5 transition-colors hover:border-orange-500 dark:border-slate-800 dark:hover:border-orange-500">
+                    <PublishedDate value={post.publishedAt} />
+                    <h2 className="mt-3 flex items-start justify-between gap-3 text-xl font-bold tracking-tight">
+                      <span className="min-w-0 break-words">{post.title}</span>
+                      <ArrowUpRight aria-hidden="true" size={18} className="mt-1 shrink-0 text-orange-600 dark:text-orange-400" />
+                    </h2>
+                    {post.excerpt && <p className="mt-2 break-words text-sm leading-relaxed text-slate-600 dark:text-slate-400">{post.excerpt}</p>}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          )}
+        </main>
+      )}
+
+      {!result && !problem && <p role="status" className="mx-auto max-w-3xl px-5 py-8 text-sm text-slate-500">Loading blog…</p>}
+      {problem && problem.status !== 404 && (
+        <div className="mx-auto max-w-3xl px-5 py-8">
+          <p role="alert" className="text-sm text-red-700 dark:text-red-400">The blog could not be loaded.</p>
+          <button type="button" onClick={() => { setProblem(null); setRetry((value) => value + 1); }} className="mt-2 text-sm font-semibold text-orange-700 hover:underline dark:text-orange-400">Try again</button>
+        </div>
+      )}
+    </div>
+  );
+}

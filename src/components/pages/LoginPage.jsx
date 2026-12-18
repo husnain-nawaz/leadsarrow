@@ -96,6 +96,7 @@ export default function LoginPage({ onExploreLanding }) {
         </div>
 
         <div className="flex items-center gap-3">
+          <a href="/blog" className="text-xs font-medium text-slate-400 hover:text-white transition-colors">Blog</a>
           {onExploreLanding && (
             <button
               type="button"

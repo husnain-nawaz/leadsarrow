@@ -195,6 +195,7 @@ export default function LandingPageView({
                 <span>Android App</span>
               </a>
               <a href="#faq" className={`hover:${isDark ? 'text-white' : 'text-slate-900'} transition-colors`}>FAQ</a>
+              <a href="/blog" className="hover:text-orange-500 transition-colors">Blog</a>
             </nav>
           </div>
 
@@ -944,6 +945,7 @@ export default function LandingPageView({
               Download Android App
             </a>
             <a href="#faq" className="hover:text-white transition-colors">FAQ</a>
+            <a href="/blog" className="hover:text-white transition-colors">Blog</a>
             <button
               type="button"
               onClick={() => onAuth('login')}

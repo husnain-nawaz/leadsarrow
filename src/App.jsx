@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect } from 'react';
 import { Provider, useSelector, useDispatch } from 'react-redux';
 import store from './store/store.js';
 import { fetchLeads, setFirestoreCustomLeads, fetchRevealedLeads } from './store/leadsSlice.js';
@@ -436,11 +436,18 @@ function MainApp() {
   );
 }
 
+const PublicBlogPage = lazy(() => import('./components/pages/PublicBlogPage.jsx'));
+
 export default function App() {
+  const blogRoute = /^\/blog(?:\/([a-z0-9-]+))?\/?$/i.exec(window.location.pathname);
   return (
     <Provider store={store}>
       <ThemeProvider>
-        <MainApp />
+        {blogRoute ? (
+          <Suspense fallback={<p role="status" className="p-6 text-sm text-slate-500">Loading blog…</p>}>
+            <PublicBlogPage slug={blogRoute[1]?.toLowerCase()} />
+          </Suspense>
+        ) : <MainApp />}
       </ThemeProvider>
     </Provider>
   );

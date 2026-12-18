@@ -58,6 +58,18 @@ export async function createApp(projectRoot = process.cwd()) {
     }
   });
 
+  app.get(['/blog', '/blog/:slug([a-z0-9-]+)'], async (req, res, next) => {
+    try {
+      const template = await readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8');
+      const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
+      res.type('html').send(html
+        .replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, '')
+        .replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, '<title>LeadsArrow Blog</title>'));
+    } catch (error) {
+      next(error);
+    }
+  });
+
   app.use(vite ? vite.middlewares : express.static(distPath, { index: false }));
   app.use((_req, res) => {
     res.set('X-Robots-Tag', 'noindex').status(404).type('html')
