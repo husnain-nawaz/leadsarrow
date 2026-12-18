@@ -47,7 +47,6 @@
   html:has(body.body-scroll-locked) {
     overflow: hidden !important;
     overscroll-behavior: none !important;
-    touch-action: none;
   }
 }
 

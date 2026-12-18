@@ -59,6 +59,8 @@ import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 import BlogAdmin from './BlogAdmin.jsx';
 import PagesAdmin from './PagesAdmin.jsx';
 import RolesPanel from './RolesPanel.jsx';
+import AccountPowersModal from '../modals/AccountPowersModal.jsx';
+import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
 import { hasDashboardPermission, isDatabaseSuperadmin } from '../../data/access.js';
 
 const DEACTIVATION_PRESETS = [
@@ -136,6 +138,7 @@ export default function SuperadminPanel({ onBack }) {
   const [selectedPaymentFilter, setSelectedPaymentFilter] = useState('all');
   const [editingUserId, setEditingUserId] = useState(null);
   const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const [powerAccount, setPowerAccount] = useState(null);
   const [editFormData, setEditFormData] = useState({ planId: 'free', creditsRemaining: 100, paymentStatus: 'free' });
   const [successBanner, setSuccessBanner] = useState(null);
 
@@ -346,6 +349,7 @@ export default function SuperadminPanel({ onBack }) {
   const isSuperAdminAccount = isDatabaseSuperadmin;
 
   const accountView = ACCOUNT_VIEWS.find(view => view.id === section);
+  useBodyScrollLock(Boolean(accountView && (selectedCustomer || editingUserId || isExportConfirmOpen || deactivatingTarget)));
   const adminCount = usersList.filter(isSuperAdminAccount).length;
   const accountCounts = {
     customers: usersList.length - adminCount,
@@ -1426,6 +1430,13 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                                   <>
                                     <button
                                       type="button"
+                                      onClick={() => setPowerAccount(u)}
+                                      className="px-2.5 py-1 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-slate-100 dark:bg-slate-800 hover:bg-slate-200 dark:hover:bg-slate-700 border border-slate-300 dark:border-slate-700 rounded-md transition-colors cursor-pointer"
+                                    >
+                                      Manage powers
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => {
                                         setEditingUserId(u.id);
                                         const planSpecs = {
@@ -1479,6 +1490,11 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                 </table>
               </div>
             </div>
+
+            {powerAccount && <AccountPowersModal account={powerAccount} onClose={() => setPowerAccount(null)} onSaved={() => {
+              setPowerAccount(null);
+              setSuccessBanner('Account permissions updated.');
+            }} />}
 
             {/* Customer Detailed Dossier & Purchase History Modal */}
             {selectedCustomer && (
@@ -1536,7 +1552,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                   </div>
 
                   {/* Scrollable Body */}
-                  <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3.5 sm:px-6 sm:py-5 space-y-4">
+                  <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-4 py-3.5 sm:px-6 sm:py-5 space-y-4">
                     {selectedCustomer.isDeactivated && (
                       <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/60 text-xs text-rose-800 dark:text-rose-300">
                         <div className="font-bold flex items-center gap-1.5 text-rose-600 dark:text-rose-400">
@@ -1797,7 +1813,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3 text-xs">
+                  <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3 text-xs">
                     <div>
                       <label className="block text-slate-700 dark:text-slate-300 font-medium mb-1">
                         Select Plan Tier
@@ -1913,7 +1929,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3 text-xs">
+                  <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3 text-xs">
                     <p className="text-slate-600 dark:text-slate-300">
                       You are about to export {selectedUserIds.length > 0 ? (
                         <span className="font-semibold text-orange-600 dark:text-orange-400">{selectedUserIds.length} specifically selected</span>
@@ -2024,7 +2040,7 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
                     </button>
                   </div>
 
-                  <div className="flex-1 overflow-y-auto min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3.5 text-xs">
+                  <div className="flex-1 overflow-y-auto overscroll-contain min-h-0 px-4 py-3.5 sm:px-6 sm:py-4 space-y-3.5 text-xs">
                     <div className="p-3 rounded-xl bg-rose-50 dark:bg-rose-950/30 border border-rose-200 dark:border-rose-900/50 text-xs text-rose-700 dark:text-rose-300">
                       Deactivating this account will immediately revoke access to the Lead Finder, database records, custom clusters, and lead export tools. The reason you enter below will be displayed directly to the user on their Account Deactivated status screen.
                     </div>

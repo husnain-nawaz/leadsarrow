@@ -2,6 +2,7 @@ import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'reac
 import { Puck, Render } from '@puckeditor/core';
 import '@puckeditor/core/puck.css';
 import { AlertTriangle, ArrowLeft, ExternalLink, Eye } from 'lucide-react';
+import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
 
 const viewports = [
   { width: 390, label: 'Mobile' },
@@ -29,6 +30,7 @@ export default function ContentEditor({ document, config, plugins, kind, backLab
   const [error, setError] = useState('');
   const [published, setPublished] = useState(document.isPublic || Boolean(document.publishedAt));
   const [previewData, setPreviewData] = useState(null);
+  useBodyScrollLock(true);
 
   useLayoutEffect(() => {
     const element = dialog.current;
@@ -135,7 +137,7 @@ export default function ContentEditor({ document, config, plugins, kind, backLab
         aria-label="Draft preview"
         onClose={() => setPreviewData(null)}
         onCancel={(event) => event.stopPropagation()}
-        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"
+        className="fixed inset-0 m-0 h-dvh max-h-none w-full max-w-none overflow-y-auto overscroll-contain bg-white text-slate-900 dark:bg-slate-950 dark:text-slate-100"
       >
         <div className="sticky top-0 z-10 flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-white px-5 py-3 dark:border-slate-800 dark:bg-slate-950">
           <h2 className="text-sm font-semibold">Draft preview</h2>

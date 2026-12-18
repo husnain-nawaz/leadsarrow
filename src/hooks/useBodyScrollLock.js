@@ -1,52 +1,45 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 
-// Reference count to support multiple layered drawers/modals without premature unlocking
 let lockCount = 0;
-let prevBodyOverflow = '';
-let prevHtmlOverflow = '';
-let prevBodyPaddingRight = '';
+let restoreScroll = null;
 
-export function lockBodyScroll() {
-  if (typeof document === 'undefined') return;
+function lockBodyScroll() {
+  if (typeof document === 'undefined' || lockCount++ > 0) return;
 
-  if (lockCount === 0) {
-    prevBodyOverflow = document.body.style.overflow;
-    prevHtmlOverflow = document.documentElement.style.overflow;
-    prevBodyPaddingRight = document.body.style.paddingRight;
-
-    // Compensate for scrollbar width on desktop to prevent layout shift
-    const scrollbarWidth = window.innerWidth - document.documentElement.clientWidth;
-    if (scrollbarWidth > 0) {
-      document.body.style.paddingRight = `${scrollbarWidth}px`;
-    }
-
-    document.documentElement.style.overflow = 'hidden';
-    document.body.style.overflow = 'hidden';
-    document.body.classList.add('body-scroll-locked');
+  const { body, documentElement } = document;
+  const { scrollX, scrollY, innerWidth } = window;
+  const original = {
+    position: body.style.position,
+    top: body.style.top,
+    left: body.style.left,
+    width: body.style.width,
+    paddingRight: body.style.paddingRight
+  };
+  const scrollbarWidth = innerWidth - documentElement.clientWidth;
+  if (scrollbarWidth > 0) {
+    const padding = parseFloat(window.getComputedStyle(body).paddingRight) || 0;
+    body.style.paddingRight = `${padding + scrollbarWidth}px`;
   }
-  lockCount++;
+  Object.assign(body.style, { position: 'fixed', top: `${-scrollY}px`, left: `${-scrollX}px`, width: '100%' });
+  body.classList.add('body-scroll-locked');
+
+  restoreScroll = () => {
+    Object.assign(body.style, original);
+    body.classList.remove('body-scroll-locked');
+    window.scrollTo({ left: scrollX, top: scrollY, behavior: 'instant' });
+  };
 }
 
-export function unlockBodyScroll() {
-  if (typeof document === 'undefined') return;
-
-  lockCount = Math.max(0, lockCount - 1);
-  if (lockCount === 0) {
-    document.documentElement.style.overflow = prevHtmlOverflow;
-    document.body.style.overflow = prevBodyOverflow;
-    document.body.style.paddingRight = prevBodyPaddingRight;
-    document.body.classList.remove('body-scroll-locked');
-  }
+function unlockBodyScroll() {
+  if (!lockCount || --lockCount > 0) return;
+  restoreScroll?.();
+  restoreScroll = null;
 }
 
 export default function useBodyScrollLock(isLocked) {
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!isLocked) return;
-
     lockBodyScroll();
-
-    return () => {
-      unlockBodyScroll();
-    };
+    return unlockBodyScroll;
   }, [isLocked]);
 }

@@ -223,6 +223,12 @@ export async function initDatabaseSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await ds.query(`
+    CREATE TABLE IF NOT EXISTS account_dashboard_overrides (
+      user_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      permissions JSON NOT NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
     CREATE TABLE IF NOT EXISTS lead_search_changes (
       lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
       revision CHAR(36) NOT NULL,

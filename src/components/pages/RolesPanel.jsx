@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { DASHBOARD_PERMISSIONS } from '../../data/access.js';
 import PasswordInput from '../PasswordInput.jsx';
+import AccessConfirmationModal from '../modals/AccessConfirmationModal.jsx';
+import AccountPowersModal from '../modals/AccountPowersModal.jsx';
 import { assignRole, createStaffAccount, deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
 
 const panel = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950';
@@ -23,6 +25,8 @@ export default function RolesPanel() {
   const [roleForm, setRoleForm] = useState(null);
   const [account, setAccount] = useState(emptyAccount);
   const [assignment, setAssignment] = useState(null);
+  const [powerAccount, setPowerAccount] = useState(null);
+  const [confirmation, setConfirmation] = useState(null);
   const [search, setSearch] = useState('');
   const [pending, setPending] = useState(false);
   const [reload, setReload] = useState(0);
@@ -65,7 +69,7 @@ export default function RolesPanel() {
   }
 
   const { roles, users } = data ?? { roles: [], users: [] };
-  const rolesById = new Map(roles.map((role) => [role.id, role.name]));
+  const rolesById = new Map(roles.map((role) => [role.id, role]));
   const members = users.filter((member) => `${member.name} ${member.email}`.toLowerCase().includes(search.trim().toLowerCase()));
   return (
     <section className="mx-auto max-w-5xl space-y-4">
@@ -89,7 +93,21 @@ export default function RolesPanel() {
         </div>
         {roleForm && <form className={panel} onSubmit={(event) => {
           event.preventDefault();
-          submit(() => saveRole(roleForm.id, roleForm), 'Role saved.', () => setRoleForm(null));
+          const before = rolesById.get(roleForm.id)?.permissions ?? [];
+          const granted = roleForm.permissions.filter((permission) => !before.includes(permission));
+          const removed = before.filter((permission) => !roleForm.permissions.includes(permission));
+          const save = () => saveRole(roleForm.id, roleForm);
+          const close = () => setRoleForm(null);
+          if (roleForm.id && (granted.length || removed.length)) {
+            setError('');
+            setConfirmation({
+              title: 'Change role permissions?',
+              description: `Accounts assigned to ${roleForm.name} will inherit the updated permissions.`,
+              granted, removed, operation: save, notice: 'Role saved.', onSuccess: close
+            });
+          } else {
+            submit(save, 'Role saved.', close);
+          }
         }}>
           <h3 className="font-semibold">{roleForm.id ? 'Edit role' : 'Create role'}</h3>
           <label className="block text-sm font-semibold">Role name
@@ -118,9 +136,13 @@ export default function RolesPanel() {
               <div className="flex gap-2">
                 <button type="button" className={secondary} disabled={pending} onClick={() => setRoleForm(role)}>Edit</button>
                 <button type="button" className={secondary} disabled={pending} onClick={() => {
-                  if (window.confirm(`Delete “${role.name}” and remove its dashboard access from assigned accounts?`)) {
-                    submit(() => deleteRole(role.id), 'Role deleted.', () => setRoleForm(null));
-                  }
+                  setError('');
+                  setConfirmation({
+                    title: 'Delete this role?',
+                    description: `Accounts assigned to ${role.name} will lose the access they inherit from this role.`,
+                    removed: role.permissions, confirmLabel: 'Delete role',
+                    operation: () => deleteRole(role.id), notice: 'Role deleted.', onSuccess: () => setRoleForm(null)
+                  });
                 }}>Delete</button>
               </div>
             </li>
@@ -139,24 +161,42 @@ export default function RolesPanel() {
                   <p className="font-semibold">{member.name}</p>
                   <p className="break-all text-sm text-slate-500">{member.email}</p>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    {member.isSuperAdmin ? 'Superadmin · Database managed' : rolesById.get(member.roleId) || 'Member · No dashboard access'}
+                    {member.isSuperAdmin ? 'Superadmin · Database managed' : rolesById.get(member.roleId)?.name || 'Member'}
                   </p>
                 </div>
-                {!member.isSuperAdmin && assignment?.userId !== member.id && (
-                  <button type="button" className={secondary} disabled={pending || !roles.length}
-                    onClick={() => setAssignment({ userId: member.id, roleId: member.roleId ?? '' })}>Assign role</button>
+                {!member.isSuperAdmin && (
+                  <div className="flex flex-wrap gap-2">
+                    <button type="button" className={secondary} disabled={pending}
+                      onClick={() => setPowerAccount(member)}>Manage powers</button>
+                    {assignment?.userId !== member.id && (
+                      <button type="button" className={secondary} disabled={pending || !roles.length}
+                        onClick={() => setAssignment({ userId: member.id, roleId: member.roleId ?? '' })}>Assign role</button>
+                    )}
+                  </div>
                 )}
               </div>
               {assignment?.userId === member.id && (
                 <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => {
                   event.preventDefault();
                   const roleId = assignment.roleId || null;
-                  submit(() => assignRole(member.id, roleId), roleId ? 'Role assigned.' : 'Role removed.', () => {
-                    setAssignment(null);
-                    setData((current) => ({
-                      ...current,
-                      users: current.users.map((user) => user.id === member.id ? { ...user, roleId } : user)
-                    }));
+                  const role = rolesById.get(roleId);
+                  const previous = rolesById.get(member.roleId);
+                  setError('');
+                  setConfirmation({
+                    title: role ? 'Assign this role?' : 'Remove the assigned role?',
+                    description: role
+                      ? `${member.name} will inherit permissions from ${role.name}.`
+                      : `${member.name} will lose the permissions they inherit from ${previous?.name ?? 'their current role'}.`,
+                    confirmLabel: role ? 'Assign role' : 'Remove role',
+                    operation: () => assignRole(member.id, roleId),
+                    notice: role ? 'Role assigned.' : 'Role removed.',
+                    onSuccess: () => {
+                      setAssignment(null);
+                      setData((current) => ({
+                        ...current,
+                        users: current.users.map((user) => user.id === member.id ? { ...user, roleId } : user)
+                      }));
+                    }
                   });
                 }}>
                   <label className="block min-w-56 text-sm">
@@ -201,6 +241,24 @@ export default function RolesPanel() {
           <button className={primary} disabled={pending}>Create account</button>
         </form>
       </>}
+      {powerAccount && <AccountPowersModal account={powerAccount} onClose={() => setPowerAccount(null)} onSaved={() => {
+        setPowerAccount(null);
+        setNotice('Account permissions updated.');
+      }} />}
+      {confirmation && <AccessConfirmationModal
+        title={confirmation.title}
+        description={confirmation.description}
+        granted={confirmation.granted}
+        removed={confirmation.removed}
+        confirmLabel={confirmation.confirmLabel}
+        pending={pending}
+        error={error}
+        onClose={() => { setConfirmation(null); setError(''); }}
+        onConfirm={() => submit(confirmation.operation, confirmation.notice, () => {
+          confirmation.onSuccess?.();
+          setConfirmation(null);
+        })}
+      />}
     </section>
   );
 }

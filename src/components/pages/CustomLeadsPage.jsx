@@ -53,6 +53,7 @@ import {
   deleteCustomClusterOnServerApi
 } from '../../services/api.js';
 import ConfirmDeleteModal from '../modals/ConfirmDeleteModal.jsx';
+import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
 import ConfirmExportModal from '../modals/ConfirmExportModal.jsx';
 import EditCustomLeadModal from '../modals/EditCustomLeadModal.jsx';
 import RenameClusterModal from '../modals/RenameClusterModal.jsx';
@@ -140,6 +141,7 @@ export default function CustomLeadsPage() {
   const [isCreatingCluster, setIsCreatingCluster] = useState(false);
 
   const [isConfirmExportOpen, setIsConfirmExportOpen] = useState(false);
+  useBodyScrollLock(isCreateClusterModalOpen || isClusterLimitModalOpen);
 
   // Persist cluster selection
   useEffect(() => {
