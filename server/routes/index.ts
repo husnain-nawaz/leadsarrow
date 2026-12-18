@@ -5,7 +5,7 @@ import leadsRouter from './leadsRoutes.ts';
 import savedListsRouter from './savedListsRoutes.ts';
 import adminRouter from './adminRoutes.ts';
 import seoRouter from './seoRoutes.ts';
-import { rolesRouter, tasksRouter } from './accessRoutes.ts';
+import { rolesRouter } from './accessRoutes.ts';
 import { adminBlogRouter, publicBlogRouter } from './blogRoutes.ts';
 
 const apiRouter = Router();
@@ -19,7 +19,6 @@ apiRouter.use('/blog', publicBlogRouter);
 apiRouter.use('/admin/blog', adminBlogRouter);
 apiRouter.use('/admin/seo', seoRouter);
 apiRouter.use('/admin/roles', rolesRouter);
-apiRouter.use('/tasks', tasksRouter);
 apiRouter.use('/admin', adminRouter);
 
 export default apiRouter;

@@ -13,7 +13,6 @@ import { syncGoogleAuthWithBackendApi, persistAuthSession } from './services/api
 
 import Navbar from './components/Navbar.jsx';
 import { canOpenAdminDashboard } from './data/access.js';
-import MyTasksPage from './components/pages/MyTasksPage.jsx';
 import FilterSidebar from './components/FilterSidebar.jsx';
 import AnalyticsBar from './components/AnalyticsBar.jsx';
 import LeadsTable from './components/LeadsTable.jsx';
@@ -188,8 +187,6 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
         <main className="flex-1 flex flex-col min-w-0">
           <CustomLeadsPage />
         </main>
-      ) : activeView === 'tasks' ? (
-        <main className="flex-1"><MyTasksPage key={user.id} /></main>
       ) : activeView === 'superadmin' ? (
         canOpenDashboard ? (
           <main className="flex-1">
@@ -230,7 +227,7 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
   );
 }
 
-const VALID_VIEWS = ['finder', 'lists', 'custom', 'superadmin', 'profile', 'schema', 'tasks'];
+const VALID_VIEWS = ['finder', 'lists', 'custom', 'superadmin', 'profile', 'schema'];
 
 function detectIsMobileApp() {
   if (typeof window === 'undefined') return false;
@@ -359,10 +356,11 @@ function MainApp() {
     window.addEventListener('hashchange', onHashChange);
     window.addEventListener('popstate', onHashChange);
 
-    // Initial sync of hash if empty
+    // Restore the saved view when a dashboard URL has no valid view.
     try {
       localStorage.setItem('leadsarrow_active_nav_view', activeView);
-      if (!window.location.hash || window.location.hash === '#') {
+      const hash = window.location.hash.replace(/^#\/?/, '').trim().toLowerCase();
+      if (!hash || (!showLandingForLoggedIn && !VALID_VIEWS.includes(hash))) {
         window.history.replaceState(null, '', `#${activeView}`);
       }
     } catch (e) {}
@@ -371,7 +369,7 @@ function MainApp() {
       window.removeEventListener('hashchange', onHashChange);
       window.removeEventListener('popstate', onHashChange);
     };
-  }, [activeView, isSignedIn]);
+  }, [activeView, isSignedIn, showLandingForLoggedIn]);
 
   const handleOpenProfileDirectly = () => {
     handleSetActiveView('profile');

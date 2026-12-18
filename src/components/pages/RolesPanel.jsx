@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { DASHBOARD_PERMISSIONS } from '../../data/access.js';
 import PasswordInput from '../PasswordInput.jsx';
-import { assignRole, assignTask, createStaffAccount, deleteRole, getAssignedTasks, getRoles, saveRole } from '../../services/accessApi.js';
+import { assignRole, createStaffAccount, deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
 
 const panel = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950';
 const input = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900';
@@ -9,7 +9,6 @@ const primary = 'rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-w
 const secondary = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800';
 const emptyRole = { name: '', permissions: [] };
 const emptyAccount = { name: '', email: '', password: '', roleId: '' };
-const emptyTask = { assigneeId: '', title: '', description: '' };
 
 function RoleOptions({ roles }) {
   return <>
@@ -20,11 +19,9 @@ function RoleOptions({ roles }) {
 
 export default function RolesPanel() {
   const [data, setData] = useState(null);
-  const [tasks, setTasks] = useState([]);
   const [view, setView] = useState('roles');
   const [roleForm, setRoleForm] = useState(null);
   const [account, setAccount] = useState(emptyAccount);
-  const [task, setTask] = useState(emptyTask);
   const [search, setSearch] = useState('');
   const [pending, setPending] = useState(false);
   const [reload, setReload] = useState(0);
@@ -35,9 +32,6 @@ export default function RolesPanel() {
     const controller = new AbortController();
     getRoles(controller.signal).then((result) => {
       if (!controller.signal.aborted) setData(result);
-    }).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
-    if (view === 'tasks') getAssignedTasks(controller.signal).then((result) => {
-      if (!controller.signal.aborted) setTasks(result.tasks);
     }).catch((failure) => { if (!controller.signal.aborted) setError(failure.message); });
     return () => controller.abort();
   }, [reload, view]);
@@ -64,7 +58,7 @@ export default function RolesPanel() {
     <section className="mx-auto max-w-5xl space-y-4">
       <h2 className="font-display text-2xl font-bold">Roles and access</h2>
       <div className="flex flex-wrap gap-2" role="group" aria-label="Role management">
-        {[['roles', 'Roles'], ['accounts', 'Accounts'], ['tasks', 'Assigned tasks']].map(([id, label]) => (
+        {[['roles', 'Roles'], ['accounts', 'Accounts']].map(([id, label]) => (
           <button key={id} type="button" className={view === id ? primary : secondary} aria-pressed={view === id} disabled={pending}
             onClick={() => { setView(id); setError(''); setNotice(''); }}>{label}</button>
         ))}
@@ -73,7 +67,7 @@ export default function RolesPanel() {
       {error && <p role="alert" className="text-sm text-red-700 dark:text-red-400">{error} <button type="button" className="underline" onClick={() => { setError(''); setReload((v) => v + 1); }}>Refresh</button></p>}
       {data && view === 'roles' && <>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-sm text-slate-500 dark:text-slate-400">Roles with no dashboard permissions are member roles.</p>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Create a role with the dashboard features its users can access.</p>
           <button type="button" className={primary} onClick={() => setRoleForm(emptyRole)} disabled={pending}>New role</button>
         </div>
         {roleForm && <form className={panel} onSubmit={(event) => {
@@ -85,7 +79,7 @@ export default function RolesPanel() {
             <input className={input} value={roleForm.name} required maxLength={64} onChange={(event) => setRoleForm({ ...roleForm, name: event.target.value })} />
           </label>
           <fieldset className="grid gap-2 sm:grid-cols-2">
-            <legend className="mb-2 text-sm font-semibold">Dashboard permissions</legend>
+            <legend className="mb-2 text-sm font-semibold">Dashboard feature access</legend>
             {Object.entries(DASHBOARD_PERMISSIONS).map(([key, label]) => <label key={key} className="flex items-center gap-2 text-sm">
               <input type="checkbox" checked={roleForm.permissions.includes(key)} onChange={(event) =>
                 setRoleForm({ ...roleForm, permissions: event.target.checked ? [...roleForm.permissions, key] : roleForm.permissions.filter((permission) => permission !== key) })} />
@@ -143,6 +137,7 @@ export default function RolesPanel() {
           </div>
           <button className={primary} disabled={pending}>Create account</button>
         </form>
+        <h3 className="font-semibold">Assign roles to accounts</h3>
         <label className="block max-w-sm text-sm font-semibold">Find an account<input type="search" className={input} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
         <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
           {members.map((member) => <li key={member.id} className="flex flex-wrap items-center justify-between gap-3 p-3">
@@ -157,30 +152,6 @@ export default function RolesPanel() {
           </li>)}
         </ul>
         {!members.length && <p className="text-sm text-slate-500">No matching accounts.</p>}
-      </>}
-      {data && view === 'tasks' && <>
-        <form className={panel} onSubmit={(event) => {
-          event.preventDefault();
-          submit(() => assignTask(task), 'Task assigned.', () => setTask(emptyTask));
-        }}>
-          <h3 className="font-semibold">Assign a task</h3>
-          <label className="block text-sm">Assignee
-            <select className={input} value={task.assigneeId} required onChange={(event) => setTask({ ...task, assigneeId: event.target.value })}>
-              <option value="">Select an account</option>
-              {users.filter((user) => !user.isDeactivated).map((user) => <option key={user.id} value={user.id}>{user.name} ({user.email})</option>)}
-            </select>
-          </label>
-          <label className="block text-sm">Task title<input className={input} value={task.title} required maxLength={160} onChange={(event) => setTask({ ...task, title: event.target.value })} /></label>
-          <label className="block text-sm">Task details<textarea className={input} rows={3} value={task.description} maxLength={4000} onChange={(event) => setTask({ ...task, description: event.target.value })} /></label>
-          <button className={primary} disabled={pending}>Assign task</button>
-        </form>
-        {tasks.length ? <ul className="grid gap-3">
-          {tasks.map((item) => <li key={item.id} className={panel}>
-            <h3 className="font-semibold">{item.title}</h3>
-            <p className="text-sm text-slate-500">{item.assigneeName} · {item.completedAt ? 'Completed' : 'Open'}</p>
-            {item.description && <p className="whitespace-pre-wrap break-words text-sm">{item.description}</p>}
-          </li>)}
-        </ul> : <p className="text-sm text-slate-500">No assigned tasks yet.</p>}
       </>}
     </section>
   );

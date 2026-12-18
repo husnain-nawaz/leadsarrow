@@ -223,17 +223,6 @@ export async function initDatabaseSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await ds.query(`
-    CREATE TABLE IF NOT EXISTS workspace_tasks (
-      id CHAR(36) NOT NULL PRIMARY KEY,
-      assignee_id VARCHAR(64) NOT NULL,
-      title VARCHAR(160) NOT NULL,
-      description TEXT NOT NULL,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      completed_at DATETIME NULL,
-      INDEX workspace_tasks_assignee (assignee_id, created_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  await ds.query(`
     CREATE TABLE IF NOT EXISTS lead_search_changes (
       lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
       revision CHAR(36) NOT NULL,

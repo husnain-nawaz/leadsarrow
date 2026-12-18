@@ -539,17 +539,6 @@ async function initDatabaseSchema() {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   await ds.query(`
-    CREATE TABLE IF NOT EXISTS workspace_tasks (
-      id CHAR(36) NOT NULL PRIMARY KEY,
-      assignee_id VARCHAR(64) NOT NULL,
-      title VARCHAR(160) NOT NULL,
-      description TEXT NOT NULL,
-      created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-      completed_at DATETIME NULL,
-      INDEX workspace_tasks_assignee (assignee_id, created_at)
-    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
-  `);
-  await ds.query(`
     CREATE TABLE IF NOT EXISTS lead_search_changes (
       lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
       revision CHAR(36) NOT NULL,
@@ -4504,7 +4493,6 @@ import bcrypt2 from "bcryptjs";
 import { Router as Router7 } from "express";
 import { QueryFailedError as QueryFailedError3 } from "typeorm";
 var rolesRouter = Router7();
-var tasksRouter = Router7();
 var AccessError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -4520,7 +4508,7 @@ function action(operation, status = 200) {
       if (error instanceof QueryFailedError3 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
         return res.status(409).json({ error: "That role name or email already exists." });
       }
-      console.error("[Roles and tasks]", error instanceof Error ? error.message : error);
+      console.error("[Roles]", error instanceof Error ? error.message : error);
       res.status(500).json({ error: "This change could not be completed. Try again." });
     }
   };
@@ -4529,8 +4517,8 @@ function privateResponse(_req, res, next) {
   res.set("Cache-Control", "no-store");
   next();
 }
-function text(value, field, max, required = true) {
-  if (typeof value !== "string" || value.trim().length > max || required && !value.trim()) {
+function text(value, field, max) {
+  if (typeof value !== "string" || value.trim().length > max || !value.trim()) {
     throw new AccessError(400, `Enter a valid ${field} (up to ${max} characters).`);
   }
   return value.trim();
@@ -4635,45 +4623,6 @@ rolesRouter.post("/accounts", action(async (req) => {
   });
   return { success: true };
 }, 201));
-var taskColumns = "t.id, t.title, t.description, t.created_at AS createdAt, t.completed_at AS completedAt";
-rolesRouter.get("/tasks/all", action(async () => {
-  const db = await getDataSource();
-  return { tasks: await db.query(`
-    SELECT ${taskColumns}, t.assignee_id AS assigneeId, u.name AS assigneeName
-    FROM workspace_tasks t JOIN users u ON u.id = t.assignee_id ORDER BY t.created_at DESC, t.id
-  `) };
-}));
-rolesRouter.post("/tasks", action(async (req) => {
-  const title = text(req.body?.title, "task title", 160);
-  const description = text(req.body?.description ?? "", "task details", 4e3, false);
-  const assignee = text(req.body?.assigneeId, "assignee", 64);
-  const db = await getDataSource();
-  const user = await checkAccount(db.manager, assignee);
-  if (user.isDeactivated) throw new AccessError(400, "Choose an active account.");
-  await db.query(
-    "INSERT INTO workspace_tasks (id, assignee_id, title, description) VALUES (?, ?, ?, ?)",
-    [randomUUID4(), user.id, title, description]
-  );
-  return { success: true };
-}, 201));
-tasksRouter.use(privateResponse, requireJwtMiddleware);
-tasksRouter.get("/", action(async (req) => {
-  const db = await getDataSource();
-  return { tasks: await db.query(`
-    SELECT ${taskColumns} FROM workspace_tasks t WHERE t.assignee_id = ?
-    ORDER BY t.completed_at IS NOT NULL, t.created_at DESC, t.id
-  `, [req.user.id]) };
-}));
-tasksRouter.put("/:id", action(async (req) => {
-  if (typeof req.body?.completed !== "boolean") throw new AccessError(400, "Choose a task status.");
-  const db = await getDataSource();
-  const result = await db.query(`
-    UPDATE workspace_tasks SET completed_at = IF(?, COALESCE(completed_at, CURRENT_TIMESTAMP), NULL)
-    WHERE id = ? AND assignee_id = ?
-  `, [req.body.completed, req.params.id, req.user.id]);
-  if (!result.affectedRows) throw new AccessError(404, "Task not found.");
-  return { success: true };
-}));
 
 // server/routes/blogRoutes.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
@@ -4993,7 +4942,6 @@ apiRouter.use("/blog", publicBlogRouter);
 apiRouter.use("/admin/blog", adminBlogRouter);
 apiRouter.use("/admin/seo", seoRoutes_default);
 apiRouter.use("/admin/roles", rolesRouter);
-apiRouter.use("/tasks", tasksRouter);
 apiRouter.use("/admin", adminRoutes_default);
 var routes_default = apiRouter;
 

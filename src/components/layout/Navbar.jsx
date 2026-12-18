@@ -77,8 +77,6 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
       setActiveView('custom');
     } else if (viewKey === 'schema') {
       setActiveView('schema');
-    } else if (viewKey === 'tasks') {
-      setActiveView('tasks');
     } else if (viewKey === 'superadmin') {
       setActiveView('superadmin');
     } else if (viewKey === 'profile') {
@@ -181,7 +179,6 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
             >
               Custom Leads
             </button>
-            <button type="button" onClick={() => handleNavClick('tasks')} aria-current={activeView === 'tasks' ? 'page' : undefined} className={`cursor-pointer whitespace-nowrap pb-0.5 ${activeView === 'tasks' ? 'border-b-2 border-orange-600 font-bold' : ''}`}>My tasks</button>
             {canOpenDashboard && (
               <button
                 type="button"
@@ -556,7 +553,6 @@ export default function Navbar({ activeView, setActiveView, onToggleLanding }) {
                 </button>
 
                 {/* Superadmin if applicable */}
-                <button type="button" onClick={() => { handleNavClick('tasks'); setIsMobileMenuOpen(false); }} aria-current={activeView === 'tasks' ? 'page' : undefined} className="w-full rounded-xl px-3.5 py-2.5 text-left text-xs font-semibold hover:bg-slate-100 dark:hover:bg-slate-800">My tasks</button>
                 {canOpenDashboard && (
                   <button
                     type="button"

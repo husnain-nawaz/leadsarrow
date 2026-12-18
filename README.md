@@ -19,7 +19,7 @@ The app uses MySQL when Typesense is unconfigured, unavailable, or still waiting
 
 The application reads Superadmin access from `users.is_super_admin` in MySQL. To grant it, verify the account ID in the Hostinger database and set the flag to `1` for that row. Set the flag to `0` to revoke it.
 
-Superadmins manage custom roles, create accounts, and assign tasks in **Roles**. Add permissions to a role to grant access to specific dashboard sections. Accounts without dashboard permissions can open **My Tasks** from their regular workspace.
+In **Superadmin → Roles**, create a role and select the dashboard features it can access. Open **Accounts** to create a staff or member account or assign a role to an existing account. Staff see the dashboard sections granted by their role. Roles with no dashboard permissions are member roles.
 
 Set a strong, stable `JWT_SECRET` in the server environment to preserve sessions across restarts. If the app uses a custom Firebase project, set the server's `FIREBASE_PROJECT_ID` to the same project as the frontend. Existing sessions must sign in again after this upgrade. Accounts that still use the retired demo password need a password reset or verified Google sign-in.
 
