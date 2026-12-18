@@ -4,7 +4,8 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { createApp } from '../server/app.ts';
-import { InvalidSeoSettings, readSeoSettings, writeSeoSettings } from '../server/seo.ts';
+import { InvalidSeoSettings, readSeoSettings, writeBlogIndexSeo, writeSeoSettings } from '../server/seo.ts';
+import { readSeoPage, writeSeoPage } from '../server/publicSeo.ts';
 
 test('published settings control the homepage, crawler files and native app entry', async t => {
   const dir = await mkdtemp(path.join(tmpdir(), 'leadsarrow-seo-'));
@@ -37,6 +38,8 @@ test('published settings control the homepage, crawler files and native app entr
   const get = (pathname: string) => fetch(url + pathname);
 
   assert.equal((await get('/api/admin/seo')).status, 401);
+  assert.equal((await get('/api/admin/seo/pages')).status, 401);
+  assert.equal((await get('/api/lists')).status, 401);
   assert.equal((await fetch(url + '/api/admin/seo', { method: 'PUT' })).status, 401);
 
   await writeFile(process.env.SEO_SETTINGS_FILE, '{');
@@ -82,20 +85,34 @@ test('published settings control the homepage, crawler files and native app entr
   assert.deepEqual(schema['@graph'].map((entity: { '@type': string }) => entity['@type']), ['Organization', 'WebSite']);
   const sitemap = await get('/sitemap.xml');
   assert.match(sitemap.headers.get('content-type') || '', /xml/);
-  assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g), ['<loc>https://example.test/</loc>']);
+  assert.deepEqual((await sitemap.text()).match(/<loc>.*?<\/loc>/g), ['<loc>https://example.test/</loc>', '<loc>https://example.test/blog</loc>']);
   assert.match(await (await get('/robots.txt')).text(), /Sitemap: https:\/\/example\.test\/sitemap.xml/);
   assert.match(await (await get('/?app=android')).text(), /content="noindex, follow"/);
-  for (const pathname of ['/blog', '/blog/example-post']) {
+  const blog = await get('/blog');
+  assert.equal(blog.status, 200);
+  const blogHtml = await blog.text();
+  assert.match(blogHtml, /<title>LeadsArrow Blog<\/title>/);
+  assert.match(blogHtml, /<script[^>]+src="\/assets\//);
+  assert.doesNotMatch(blogHtml, /id="public-landing"/);
+  assert.match(blogHtml, /rel="canonical" href="https:\/\/example\.test\/blog"/);
+  for (const pathname of ['/blog/example-post', '/dashboard', '/superadmin', '/admin/seo', '/profile', '/missing-page']) {
     const response = await get(pathname);
-    assert.equal(response.status, 200);
-    const blogHtml = await response.text();
-    assert.match(blogHtml, /<title>LeadsArrow Blog<\/title>/);
-    assert.match(blogHtml, /<script[^>]+src="\/assets\//);
-    assert.doesNotMatch(blogHtml, /id="public-landing"/);
+    assert.equal(response.status, 404);
+    assert.match(response.headers.get('x-robots-tag') || '', /noindex/);
   }
-  assert.equal((await get('/missing-page')).status, 404);
+  for (const key of ['/#superadmin', '/dashboard', 'superadmin', 'https://example.test/', ['home', 'blog']]) {
+    await assert.rejects(readSeoPage(key), InvalidSeoSettings);
+    await assert.rejects(writeSeoPage(key, settings), InvalidSeoSettings);
+  }
+  await writeSeoPage('blog', { title: 'Sales articles', siteUrl: 'https://example.test/dashboard', verification: 'invalid-override', indexable: false });
+  const blogCustom = await (await get('/blog')).text();
+  assert.match(blogCustom, /<title>Sales articles<\/title>/);
+  assert.match(blogCustom, /rel="canonical" href="https:\/\/example\.test\/blog"/);
+  assert.match(blogCustom, /content="noindex, follow"/);
+  assert.doesNotMatch(blogCustom, /example\.test\/dashboard|invalid-override/);
 
   await writeSeoSettings({ ...settings, indexable: false });
+  await writeBlogIndexSeo({ indexable: false });
   assert.match(await (await get('/index.html')).text(), /content="noindex, follow"/);
   assert.equal((await get('/sitemap.xml')).status, 404);
   assert.doesNotMatch(await (await get('/robots.txt')).text(), /Sitemap:|Disallow: \/\s/);

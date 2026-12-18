@@ -4,6 +4,7 @@ import { createHeadTags } from '@power-seo/meta';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
+import { EMPTY_PAGE_SEO, PAGE_SEO_LIMITS } from '../src/data/publicSeo.js';
 
 export type SeoSettings = {
   title: string;
@@ -14,7 +15,25 @@ export type SeoSettings = {
   indexable: boolean;
 };
 
+export type PageSeo = typeof EMPTY_PAGE_SEO;
+
 export class InvalidSeoSettings extends Error {}
+
+export function validatePageSeo(input: Partial<PageSeo> | null): PageSeo {
+  const value: PageSeo = { ...EMPTY_PAGE_SEO };
+  if (input?.indexable !== undefined) value.indexable = input.indexable;
+  if (typeof value.indexable !== 'boolean') throw new InvalidSeoSettings('Choose an indexing setting.');
+  for (const [field, limit] of Object.entries(PAGE_SEO_LIMITS)) {
+    const key = field as keyof typeof PAGE_SEO_LIMITS;
+    const fieldValue = input?.[key] ?? EMPTY_PAGE_SEO[key];
+    if (typeof fieldValue !== 'string' || fieldValue.trim().length > limit) {
+      throw new InvalidSeoSettings(`Check the ${field} field (maximum ${limit} characters).`);
+    }
+    value[key] = fieldValue.trim();
+  }
+  if (value.imageUrl) value.imageUrl = httpUrl(value.imageUrl, false);
+  return value;
+}
 
 function httpUrl(value: string, homepage: boolean) {
   let url: URL;
@@ -101,18 +120,36 @@ export async function readPublicSeoSettings(): Promise<SeoSettings> {
   }
 }
 
-export async function writeSeoSettings(input: Partial<SeoSettings>) {
-  const settings = validateSettings(input);
-  const file = settingsFile();
+export async function readBlogIndexSeo(): Promise<PageSeo> {
+  try {
+    return validatePageSeo(JSON.parse(await readFile(settingsFile() + '.blog-index', 'utf8')));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error;
+    return { ...EMPTY_PAGE_SEO };
+  }
+}
+
+export async function writeBlogIndexSeo(input: Partial<PageSeo>) {
+  const settings = validatePageSeo(input);
+  await writeSeoFile(settingsFile() + '.blog-index', settings);
+  return settings;
+}
+
+async function writeSeoFile(file: string, settings: SeoSettings | PageSeo) {
   await mkdir(path.dirname(file), { recursive: true });
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
     await writeFile(temporary, JSON.stringify(settings), { flag: 'wx', mode: 0o600 });
     await rename(temporary, file);
-    lastPublished = settings;
   } finally {
     await rm(temporary, { force: true });
   }
+}
+
+export async function writeSeoSettings(input: Partial<SeoSettings>) {
+  const settings = validateSettings(input);
+  await writeSeoFile(settingsFile(), settings);
+  lastPublished = settings;
   return settings;
 }
 
@@ -121,23 +158,33 @@ function escapeMarkup(value: string) {
     .replaceAll('"', '&quot;').replaceAll("'", '&#39;');
 }
 
-export function renderSeoHead(template: string, settings: SeoSettings, indexable: boolean) {
-  const { siteUrl, imageUrl, verification } = settings;
+export function renderSeoHead(
+  template: string,
+  settings: SeoSettings,
+  indexable: boolean,
+  article?: { publishedAt: Date | string }
+) {
+  const { siteUrl, imageUrl, verification, title, description } = settings;
+  const homepage = new URL('/', siteUrl).href;
   const graph = {
     '@context': 'https://schema.org',
     '@graph': [
-      { '@type': 'Organization', '@id': siteUrl + '#organization', name: 'LeadsArrow', url: siteUrl },
-      { '@type': 'WebSite', name: 'LeadsArrow', url: siteUrl, publisher: { '@id': siteUrl + '#organization' } }
+      { '@type': 'Organization', '@id': homepage + '#organization', name: 'LeadsArrow', url: homepage },
+      { '@type': 'WebSite', name: 'LeadsArrow', url: homepage, publisher: { '@id': homepage + '#organization' } },
+      ...(article ? [{
+        '@type': 'BlogPosting', headline: title, description, url: siteUrl,
+        datePublished: article.publishedAt, publisher: { '@id': homepage + '#organization' },
+        ...(imageUrl ? { image: imageUrl } : {})
+      }] : [])
     ]
   };
-  const { title, description } = settings;
   const metadata = createHeadTags({
     title,
     description,
     canonical: siteUrl,
     robots: { index: indexable, follow: true },
     openGraph: {
-      type: 'website',
+      type: article ? 'article' : 'website',
       siteName: 'LeadsArrow',
       url: siteUrl,
       title,
@@ -156,6 +203,7 @@ export function renderSeoHead(template: string, settings: SeoSettings, indexable
   return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => `${metadata}\n    ${structuredData}`);
 }
 
-export function renderSitemap(settings: SeoSettings) {
-  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeMarkup(settings.siteUrl)}</loc></url></urlset>\n`;
+export function renderSitemap(urls: string[]) {
+  const entries = urls.map((url) => `<url><loc>${escapeMarkup(url)}</loc></url>`).join('\n');
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${entries}\n</urlset>\n`;
 }

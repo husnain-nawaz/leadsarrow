@@ -1,5 +1,6 @@
 import sanitizeHtml from 'sanitize-html';
-import { BLOG_DETAILS_FIELDS, blogWebUrl } from '../src/data/blog.js';
+import { BLOG_BLOCK_OPTIONS, BLOG_DETAILS_FIELDS, blogVideoEmbed, blogWebUrl } from '../src/data/blog.js';
+import { validatePageSeo, type PageSeo } from './seo.ts';
 
 const blockFields = new Map(Object.entries({
   RichText: { body: 100000 },
@@ -7,8 +8,18 @@ const blockFields = new Map(Object.entries({
   Paragraph: { text: 12000 },
   Image: { url: 2048, alt: 300, caption: 500 },
   Quote: { text: 3000, attribution: 300 },
-  Link: { url: 2048, label: 160 }
+  Link: { url: 2048, label: 160 },
+  Callout: { title: 200, body: 100000 },
+  Video: { url: 2048, title: 200 },
+  Divider: {},
+  Spacer: {},
+  Section: {},
+  Columns: {},
+  Gallery: {}
 }));
+
+const slotFields = new Map([['Section', ['body']], ['Columns', ['left', 'right']]]);
+type BlogBlock = { type: string; props: Record<string, unknown> };
 
 const richTextOptions: sanitizeHtml.IOptions = {
   allowedTags: ['p', 'br', 'h2', 'h3', 'h4', 'strong', 'b', 'em', 'i', 'u', 's', 'del', 'a', 'ul', 'ol', 'li', 'blockquote', 'code', 'pre', 'hr'],
@@ -49,39 +60,83 @@ export function validateBlogDetails(value: unknown) {
   return details;
 }
 
-export function validatePostData(value: unknown) {
-  if (!isRecord(value) || !isRecord(value.root)) return null;
-  const details = validateBlogDetails(value.root.props);
-  if (!details || !Array.isArray(value.content) || value.content.length > 100) return null;
+function validateImages(value: unknown) {
+  if (!Array.isArray(value) || value.length > 12) return null;
+  const images = [];
+  for (const image of value) {
+    if (!isRecord(image) || !isText(image.url, 2048) || !isText(image.alt, 300)) return null;
+    if (image.url && !blogWebUrl(image.url)) return null;
+    images.push({ url: image.url, alt: image.alt });
+  }
+  return images;
+}
 
-  const content = [];
-  const ids = new Set<string>();
-  for (const block of value.content) {
+function validateBlocks(value: unknown, ids: Set<string>, level = 0): BlogBlock[] | null {
+  if (!Array.isArray(value) || value.length > 100 || level > 6) return null;
+  const content: BlogBlock[] = [];
+  for (const block of value) {
     if (!isRecord(block) || typeof block.type !== 'string' || !isRecord(block.props)) return null;
     const fields = blockFields.get(block.type);
     const { id } = block.props;
-    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.has(id)) return null;
-    const props: Record<string, string> = { id };
+    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.size >= 100 || ids.has(id)) return null;
+    ids.add(id);
+    const props: Record<string, unknown> = { id };
     for (const [field, maxLength] of Object.entries(fields)) {
       const text = block.props[field];
       if (!isText(text, maxLength) || (field === 'url' && text !== '' && !blogWebUrl(text))) return null;
       props[field] = field === 'body' ? sanitizeHtml(text, richTextOptions) : text;
     }
-    ids.add(id);
+    const options = BLOG_BLOCK_OPTIONS[block.type as keyof typeof BLOG_BLOCK_OPTIONS];
+    for (const [field, choices] of Object.entries(options ?? {})) {
+      const selected = block.props[field] ?? choices[0];
+      if (typeof selected !== 'string' || !choices.includes(selected)) return null;
+      props[field] = selected;
+    }
+    for (const field of slotFields.get(block.type) ?? []) {
+      const children = validateBlocks(block.props[field], ids, level + 1);
+      if (!children) return null;
+      props[field] = children;
+    }
+    if (block.type === 'Gallery') {
+      const images = validateImages(block.props.images);
+      if (!images) return null;
+      props.images = images;
+    }
+    if (block.type === 'Video' && props.url && !blogVideoEmbed(props.url)) return null;
     content.push({ type: block.type, props });
   }
-
-  return { root: { props: details }, content };
+  return content;
 }
 
-export function hasPostContent(content: { type: string; props: Record<string, string> }[]) {
+export function validatePostData(value: unknown) {
+  if (!isRecord(value) || !isRecord(value.root) || !isRecord(value.root.props)) return null;
+  const details = validateBlogDetails(value.root.props);
+  if (!details) return null;
+  const seoInput = value.root.props.seo;
+  if (seoInput !== undefined && !isRecord(seoInput)) return null;
+  let seo: PageSeo;
+  try {
+    seo = validatePageSeo(seoInput as Partial<PageSeo> ?? null);
+  } catch {
+    return null;
+  }
+
+  const content = validateBlocks(value.content, new Set());
+  return content ? { root: { props: { ...details, seo } }, content } : null;
+}
+
+export function hasPostContent(content: BlogBlock[]): boolean {
   return content.some(({ type, props }) => {
-    if (type === 'RichText') {
-      const text = sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} });
-      return Boolean(text.trim());
+    if (type === 'Section' || type === 'Columns') {
+      return (slotFields.get(type) ?? []).some((field) => hasPostContent(props[field] as BlogBlock[]));
     }
-    if (type === 'Image') return Boolean(props.url);
-    if (type === 'Link') return Boolean(props.url && props.label.trim());
-    return Boolean(props.text.trim());
+    if (type === 'Gallery') return (props.images as { url: string }[]).some(({ url }) => url);
+    if (type === 'Image' || type === 'Video') return Boolean(props.url);
+    if (type === 'Link') return Boolean(props.url && (props.label as string).trim());
+    if (typeof props.title === 'string' && props.title.trim()) return true;
+    if (typeof props.body === 'string') {
+      return Boolean(sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} }).trim());
+    }
+    return typeof props.text === 'string' && Boolean(props.text.trim());
   });
 }

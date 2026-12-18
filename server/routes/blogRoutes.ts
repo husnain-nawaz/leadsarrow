@@ -5,6 +5,7 @@ import { BLOG_SLUG_MAX_LENGTH, BLOG_SLUG_PATTERN } from '../../src/data/blog.js'
 import { requireSuperAdminMiddleware } from '../auth.ts';
 import { hasPostContent, isText, validateBlogDetails, validatePostData } from '../blogContent.ts';
 import { getDataSource } from '../dataSource.ts';
+import { readPublicSeoSettings } from '../seo.ts';
 
 export const adminBlogRouter = Router();
 export const publicBlogRouter = Router();
@@ -62,6 +63,7 @@ adminBlogRouter.post('/', blogHandler(async (req, res) => {
     return;
   }
 
+  const canonical = new URL(`/blog/${slug}`, (await readPublicSeoSettings()).siteUrl).href;
   const id = randomUUID();
   const data = {
     root: { props: details },
@@ -77,7 +79,7 @@ adminBlogRouter.post('/', blogHandler(async (req, res) => {
     }
     throw error;
   }
-  res.status(201).json({ post: { id, slug, revision: 1, data } });
+  res.status(201).json({ post: { id, slug, revision: 1, data, canonical } });
 }));
 
 adminBlogRouter.get('/:id', blogHandler(async (req, res) => {
@@ -90,14 +92,15 @@ adminBlogRouter.get('/:id', blogHandler(async (req, res) => {
     res.status(404).json({ error: 'Blog post not found. Check the Recycle Bin if it was removed.' });
     return;
   }
-  res.json({ post: { ...post, data: parsePostData(post.data) } });
+  const canonical = new URL(`/blog/${post.slug}`, (await readPublicSeoSettings()).siteUrl).href;
+  res.json({ post: { ...post, data: parsePostData(post.data), canonical } });
 }));
 
 adminBlogRouter.put('/:id', blogHandler(async (req, res) => {
   const { revision, publish, data: input } = req.body ?? {};
   const data = validatePostData(input);
   if (!data || !validRevision(revision) || typeof publish !== 'boolean') {
-    res.status(400).json({ error: 'Check the post details, block text, and image or link URLs.' });
+    res.status(400).json({ error: 'Check post details, SEO fields, layout depth, and media or link URLs.' });
     return;
   }
   if (publish && !hasPostContent(data.content)) {

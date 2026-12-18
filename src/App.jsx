@@ -1,4 +1,4 @@
-import React, { lazy, Suspense, useState, useEffect } from 'react';
+import React, { lazy, Suspense, useState, useEffect, useLayoutEffect } from 'react';
 import { Provider, useSelector, useDispatch } from 'react-redux';
 import store from './store/store.js';
 import { fetchLeads, setFirestoreCustomLeads, fetchRevealedLeads } from './store/leadsSlice.js';
@@ -41,6 +41,20 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
   const filters = useSelector((state) => state.filters);
   const [focusedSavedListId, setFocusedSavedListId] = useState(null);
   const isSuperAdmin = Boolean(user && (user.isSuperAdmin || user.role === 'superadmin' || user.email === 'alex@leadsarrow.io' || user.email === 'alex@nexuslead.io'));
+
+  useLayoutEffect(() => {
+    const publishedTag = document.querySelector('meta[name="robots"]');
+    const tag = publishedTag ?? document.createElement('meta');
+    const previous = tag.getAttribute('content');
+    tag.name = 'robots';
+    tag.content = 'noindex, nofollow';
+    if (!publishedTag) document.head.appendChild(tag);
+    return () => {
+      if (!publishedTag) tag.remove();
+      else if (previous === null) tag.removeAttribute('content');
+      else tag.setAttribute('content', previous);
+    };
+  }, []);
 
   // If non-superadmin tries to access superadmin view, fallback to finder
   useEffect(() => {

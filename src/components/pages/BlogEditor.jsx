@@ -1,10 +1,19 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Puck, Render } from '@puckeditor/core';
 import '@puckeditor/core/puck.css';
 import { ArrowLeft, ExternalLink, Eye } from 'lucide-react';
 import { EMPTY_BLOG_DETAILS } from '../../data/blog.js';
 import { saveBlogPostApi } from '../../services/api.js';
 import { blogPuckConfig } from './blogPuckConfig.jsx';
+import { blogSeoPlugin } from './BlogSeoPlugin.jsx';
+import { EMPTY_PAGE_SEO } from '../../data/publicSeo.js';
+
+const viewports = [
+  { width: 390, label: 'Mobile' },
+  { width: 768, label: 'Tablet' },
+  { width: 1280, label: 'Desktop' },
+  { width: '100%', label: 'Full width' }
+];
 
 function comparableData(data) {
   return JSON.stringify([data.root.props, data.content]);
@@ -13,9 +22,11 @@ function comparableData(data) {
 export default function BlogEditor({ post, onClose }) {
   const dialog = useRef(null);
   const previewDialog = useRef(null);
+  const canonical = post.canonical || new URL(`/blog/${post.slug}`, window.location.origin).href;
+  const plugins = useMemo(() => [blogSeoPlugin(canonical)], [canonical]);
   const [initialData] = useState(() => ({
     ...post.data,
-    root: { ...post.data.root, props: { ...EMPTY_BLOG_DETAILS, ...post.data.root.props } }
+    root: { ...post.data.root, props: { ...EMPTY_BLOG_DETAILS, seo: EMPTY_PAGE_SEO, ...post.data.root.props } }
   }));
   const editorData = useRef(initialData);
   const savedData = useRef(comparableData(initialData));
@@ -114,7 +125,11 @@ export default function BlogEditor({ post, onClose }) {
             config={blogPuckConfig}
             data={initialData}
             headerTitle="Puck Editor"
+            headerPath={`/blog/${post.slug}`}
             height="100%"
+            plugins={plugins}
+            viewports={viewports}
+            dnd={{ enableDragHandle: true }}
             onChange={(data) => { editorData.current = data; }}
             onPublish={(data) => save(data, true)}
           />

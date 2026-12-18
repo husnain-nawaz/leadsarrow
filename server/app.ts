@@ -6,6 +6,7 @@ import { optionalAuthMiddleware } from './auth.ts';
 import apiRouter from './routes/index.ts';
 import { readPublicSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
 import { renderPublicLanding } from './publicLanding.jsx';
+import { listIndexableUrls, readPublicBlogIndexSeo, readPublicPostSeo } from './publicSeo.ts';
 
 export async function createApp(projectRoot = process.cwd()) {
   const app = express();
@@ -16,10 +17,13 @@ export async function createApp(projectRoot = process.cwd()) {
 
   // Mount all modular API routes under /api
   app.use(['/api', '/downloads'], (_req, res, next) => {
-    res.set('X-Robots-Tag', 'noindex');
+    res.set('X-Robots-Tag', 'noindex, nofollow');
     next();
   });
   app.use('/api', apiRouter, (_req, res) => res.status(404).json({ error: 'API endpoint not found.' }));
+  app.use(['/admin', '/superadmin', '/dashboard', '/auth', '/login', '/profile', '/finder', '/lists', '/custom', '/schema'], (_req, res) => {
+    res.set('X-Robots-Tag', 'noindex, nofollow').status(404).type('html').send('<h1>Page not found</h1>');
+  });
 
   const distPath = path.join(projectRoot, 'dist');
   const vite = process.env.NODE_ENV === 'production' ? null : await createViteServer({
@@ -31,13 +35,14 @@ export async function createApp(projectRoot = process.cwd()) {
   app.get(['/robots.txt', '/sitemap.xml'], async (req, res, next) => {
     try {
       const settings = await readPublicSeoSettings();
+      const urls = await listIndexableUrls(settings);
       res.set('Cache-Control', 'no-cache');
       if (req.path === '/robots.txt') {
-        const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml\n` : '';
+        const sitemap = urls.length ? `Sitemap: ${settings.siteUrl}sitemap.xml\n` : '';
         return res.type('text/plain').send(`User-agent: *\nDisallow: /api/\nDisallow: /downloads/\n${sitemap}`);
       }
-      if (!settings.indexable) return res.status(404).type('text/plain').send('No indexable pages.');
-      res.type('application/xml').send(renderSitemap(settings));
+      if (!urls.length) return res.status(404).type('text/plain').send('No indexable pages.');
+      res.type('application/xml').send(renderSitemap(urls));
     } catch (error) {
       next(error);
     }
@@ -50,7 +55,9 @@ export async function createApp(projectRoot = process.cwd()) {
         readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8')
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
-      const indexable = settings.indexable && req.query.app !== 'android' && req.query.platform !== 'apk';
+      const privateEntry = Boolean(req.headers.authorization) || req.query.app === 'android' || req.query.platform === 'apk';
+      const indexable = settings.indexable && !privateEntry;
+      if (privateEntry) res.set('X-Robots-Tag', 'noindex, nofollow');
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
         .type('html').send(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie));
     } catch (error) {
@@ -60,11 +67,32 @@ export async function createApp(projectRoot = process.cwd()) {
 
   app.get(['/blog', '/blog/:slug([a-z0-9-]+)'], async (req, res, next) => {
     try {
-      const template = await readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8');
+      const [home, template] = await Promise.all([
+        readPublicSeoSettings(),
+        readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8')
+      ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
-      res.type('html').send(html
-        .replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, '')
-        .replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, '<title>LeadsArrow Blog</title>'));
+      const shell = html.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, '');
+      res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+      if (!req.params.slug) {
+        const settings = await readPublicBlogIndexSeo(home);
+        return res.type('html').send(renderSeoHead(shell, settings, settings.indexable));
+      }
+
+      let article;
+      let unavailable = false;
+      try {
+        article = await readPublicPostSeo(req.params.slug, home);
+      } catch (error) {
+        unavailable = true;
+        console.warn('[SEO] Published post metadata unavailable:', error instanceof Error ? error.message : error);
+      }
+      if (!article) {
+        return res.set('X-Robots-Tag', 'noindex, nofollow').status(unavailable ? 503 : 404).type('html').send(shell
+          .replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, '<title>LeadsArrow Blog</title><meta name="robots" content="noindex, nofollow">'));
+      }
+
+      res.type('html').send(renderSeoHead(shell, article.settings, article.settings.indexable, article));
     } catch (error) {
       next(error);
     }

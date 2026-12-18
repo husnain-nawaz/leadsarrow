@@ -25,10 +25,12 @@ export default function PublicBlogPage({ slug }) {
     return () => controller.abort();
   }, [slug, retry]);
 
-  const title = result?.post?.data.root.props.title;
+  const props = result?.post?.data.root.props;
+  const title = props?.seo?.title || (props?.title && `${props.title} | LeadsArrow Blog`);
   useEffect(() => {
+    if (!title || document.querySelector('meta[property="og:title"]')) return;
     const previousTitle = document.title;
-    document.title = title ? `${title} | LeadsArrow Blog` : 'LeadsArrow Blog';
+    document.title = title;
     return () => { document.title = previousTitle; };
   }, [title]);
 

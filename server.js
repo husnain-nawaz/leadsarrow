@@ -1197,7 +1197,7 @@ async function updateUserByAdmin(userId, updates = {}) {
 }
 
 // server/routes/index.ts
-import { Router as Router7 } from "express";
+import { Router as Router8 } from "express";
 
 // server/routes/authRoutes.ts
 import { Router } from "express";
@@ -2877,21 +2877,25 @@ var leadsRoutes_default = router3;
 
 // server/routes/savedListsRoutes.ts
 import { Router as Router4 } from "express";
+import { IsNull, QueryFailedError as QueryFailedError2 } from "typeorm";
 var router4 = Router4();
+router4.use(requireJwtMiddleware, (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+function listOwnership(user) {
+  const items = [{ userId: user.id }];
+  if (user.isSuperAdmin || user.role === "superadmin") items.push({ userId: IsNull() });
+  return items;
+}
+function ownedList(user, id) {
+  return listOwnership(user).map((owner) => ({ ...owner, id }));
+}
 router4.get("/", async (req, res) => {
   try {
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    const userId = req.user?.id || req.user?.email ? String(req.user.id || req.user.email) : null;
-    let lists = [];
-    if (userId) {
-      lists = await listRepo.createQueryBuilder("list").where("list.userId = :userId OR list.userId IS NULL", { userId }).orderBy("list.createdAt", "DESC").getMany();
-    } else {
-      lists = await listRepo.find({
-        order: { createdAt: "DESC" },
-        take: 100
-      });
-    }
+    const lists = await listRepo.find({ where: listOwnership(req.user), order: { createdAt: "DESC" } });
     res.json({
       lists: lists.map((l) => ({
         id: l.id,
@@ -2909,7 +2913,7 @@ router4.get("/", async (req, res) => {
     res.status(500).json({ error: err.message || "Failed to fetch saved lists" });
   }
 });
-router4.post("/", optionalAuthMiddleware, async (req, res) => {
+router4.post("/", async (req, res) => {
   try {
     const body = req.body || {};
     const name = String(body.name || "").trim();
@@ -2920,7 +2924,7 @@ router4.post("/", optionalAuthMiddleware, async (req, res) => {
     const listRepo = ds.getRepository(SavedList);
     const leadIds = Array.isArray(body.leadIds) ? body.leadIds : [];
     const listId = body.id && /^[a-zA-Z0-9_\-]+$/.test(body.id) ? body.id : `list_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const userId = req.user?.id || req.user?.email ? String(req.user.id || req.user.email) : null;
+    const userId = String(req.user.id);
     const userPlan = (req.user?.planId || req.user?.plan || "free").toLowerCase();
     const userRole = (req.user?.role || "").toLowerCase();
     const isPaidOrSuperadmin = userRole === "superadmin" || userPlan.includes("growth") || userPlan.includes("scale") || userPlan.includes("unlimited") || userPlan.includes("pro") || userPlan.includes("starter");
@@ -2966,6 +2970,7 @@ router4.post("/", optionalAuthMiddleware, async (req, res) => {
         }
       }
     }
+    const now = /* @__PURE__ */ new Date();
     const newList = listRepo.create({
       id: listId,
       userId,
@@ -2973,9 +2978,19 @@ router4.post("/", optionalAuthMiddleware, async (req, res) => {
       description: body.description ? String(body.description).trim() : null,
       leadIds,
       filterSummary: body.filterSummary ? String(body.filterSummary).trim() : "Custom Selected B2B Leads",
-      leadCount: leadIds.length || Number(body.leadCount) || 0
+      leadCount: leadIds.length || Number(body.leadCount) || 0,
+      createdAt: now,
+      updatedAt: now
     });
-    const saved = await listRepo.save(newList);
+    try {
+      await listRepo.insert(newList);
+    } catch (error) {
+      if (error instanceof QueryFailedError2 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+        return res.status(409).json({ error: "That saved list ID already exists." });
+      }
+      throw error;
+    }
+    const saved = newList;
     res.status(201).json({
       success: true,
       list: {
@@ -2994,7 +3009,7 @@ router4.post("/", optionalAuthMiddleware, async (req, res) => {
     res.status(500).json({ error: err.message || "Failed to save list" });
   }
 });
-router4.post("/:id/leads", optionalAuthMiddleware, async (req, res) => {
+router4.post("/:id/leads", async (req, res) => {
   try {
     const listId = req.params.id;
     const body = req.body || {};
@@ -3004,22 +3019,7 @@ router4.post("/:id/leads", optionalAuthMiddleware, async (req, res) => {
     }
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    let list = await listRepo.findOne({ where: { id: listId } });
-    if (!list) {
-      const rows = await ds.query("SELECT * FROM saved_lists WHERE id = ?", [listId]);
-      if (rows && rows.length > 0) {
-        const row = rows[0];
-        list = listRepo.create({
-          id: row.id,
-          userId: row.user_id,
-          name: row.name,
-          description: row.description,
-          leadIds: typeof row.lead_ids === "string" ? JSON.parse(row.lead_ids || "[]") : row.lead_ids || [],
-          filterSummary: row.filter_summary,
-          leadCount: Number(row.lead_count || 0)
-        });
-      }
-    }
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
     if (!list) {
       return res.status(404).json({ error: "Saved list not found" });
     }
@@ -3073,7 +3073,7 @@ router4.delete("/:id/leads", async (req, res) => {
     }
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    let list = await listRepo.findOne({ where: { id: listId } });
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
     if (!list) {
       return res.status(404).json({ error: "Saved list not found" });
     }
@@ -3113,7 +3113,7 @@ router4.delete("/:id/leads/:leadId", async (req, res) => {
     const leadId = req.params.leadId;
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    let list = await listRepo.findOne({ where: { id: listId } });
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
     if (!list) {
       return res.status(404).json({ error: "Saved list not found" });
     }
@@ -3150,13 +3150,13 @@ router4.delete("/:id", async (req, res) => {
     const targetId = req.params.id;
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    await listRepo.delete(targetId);
-    await ds.query("DELETE FROM saved_lists WHERE id = ?", [targetId]).catch(() => {
-    });
+    const targetList = await listRepo.findOne({ where: ownedList(req.user, targetId) });
+    if (!targetList) return res.status(404).json({ error: "Saved list not found." });
+    await listRepo.delete(targetList.id);
     try {
       const ds2 = SecondaryDataSource;
       if (ds2 && ds2.isInitialized) {
-        await ds2.query("DELETE FROM saved_lists WHERE id = ?", [targetId]).catch(() => {
+        await ds2.query("DELETE FROM saved_lists WHERE id = ? AND user_id <=> ?", [targetId, targetList.userId ?? null]).catch(() => {
         });
       }
     } catch {
@@ -3176,7 +3176,7 @@ router4.put("/:id", async (req, res) => {
     }
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    const targetList = await listRepo.findOne({ where: { id: targetId } });
+    const targetList = await listRepo.findOne({ where: ownedList(req.user, targetId) });
     if (!targetList) {
       return res.status(404).json({ error: "Saved list not found." });
     }
@@ -3195,8 +3195,8 @@ router4.put("/:id", async (req, res) => {
       const ds2 = SecondaryDataSource;
       if (ds2 && ds2.isInitialized) {
         await ds2.query(
-          "UPDATE saved_lists SET name = ?, description = ?, updated_at = NOW() WHERE id = ?",
-          [saved.name, saved.description, targetId]
+          "UPDATE saved_lists SET name = ?, description = ?, updated_at = NOW() WHERE id = ? AND user_id <=> ?",
+          [saved.name, saved.description, targetId, targetList.userId ?? null]
         ).catch(() => {
         });
       }
@@ -3225,152 +3225,6 @@ var savedListsRoutes_default = router4;
 
 // server/routes/adminRoutes.ts
 import { Router as Router5 } from "express";
-
-// server/seo.ts
-import { randomUUID } from "node:crypto";
-import { serializeJsonLd } from "@power-seo/core";
-import { createHeadTags } from "@power-seo/meta";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { homedir } from "node:os";
-import path from "node:path";
-var InvalidSeoSettings = class extends Error {
-};
-function httpUrl(value, homepage) {
-  let url;
-  try {
-    url = new URL(value);
-  } catch {
-    throw new InvalidSeoSettings("Enter a complete URL starting with https:// or http://.");
-  }
-  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash) {
-    throw new InvalidSeoSettings("Use an HTTP or HTTPS URL without credentials or a fragment.");
-  }
-  if (homepage && (url.pathname !== "/" || url.search)) {
-    throw new InvalidSeoSettings("The canonical homepage must be the root URL of your website.");
-  }
-  return url.href;
-}
-function validateSettings(input) {
-  function field(key, max, required = false) {
-    const value = input?.[key];
-    if (typeof value !== "string" || value.trim().length > max || required && !value.trim()) {
-      throw new InvalidSeoSettings(`Check the ${key} field (maximum ${max} characters).`);
-    }
-    return value.trim();
-  }
-  const image = field("imageUrl", 2048);
-  const verification = field("verification", 256);
-  if (verification && !/^[\w-]+$/.test(verification)) {
-    throw new InvalidSeoSettings("Paste only the verification code from the Google HTML tag.");
-  }
-  if (typeof input?.indexable !== "boolean") throw new InvalidSeoSettings("Choose an indexing setting.");
-  return {
-    title: field("title", 150, true),
-    description: field("description", 500, true),
-    siteUrl: httpUrl(field("siteUrl", 2048, true), true),
-    imageUrl: image ? httpUrl(image, false) : "",
-    verification,
-    indexable: input.indexable
-  };
-}
-function settingsFile() {
-  return process.env.SEO_SETTINGS_FILE || path.join(homedir(), ".leadsarrow", "seo.json");
-}
-function defaultSeoSettings() {
-  let siteUrl = "https://aliceblue-kudu-967560.hostingersite.com/";
-  if (process.env.APP_URL) {
-    try {
-      siteUrl = new URL(httpUrl(process.env.APP_URL.trim(), false)).origin + "/";
-    } catch {
-    }
-  }
-  return {
-    title: "LeadsArrow | B2B Lead Finder & Company Database",
-    description: "Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.",
-    siteUrl,
-    imageUrl: "",
-    verification: "",
-    indexable: true
-  };
-}
-async function readSeoSettings() {
-  try {
-    return validateSettings(JSON.parse(await readFile(settingsFile(), "utf8")));
-  } catch (error) {
-    if (error.code !== "ENOENT") throw error;
-    return defaultSeoSettings();
-  }
-}
-var lastPublished;
-var reportedReadFailure = false;
-async function readPublicSeoSettings() {
-  try {
-    lastPublished = await readSeoSettings();
-    reportedReadFailure = false;
-    return lastPublished;
-  } catch {
-    if (!reportedReadFailure) console.warn("Unable to read published SEO settings; serving fallback metadata.");
-    reportedReadFailure = true;
-    return lastPublished ?? { ...defaultSeoSettings(), indexable: false };
-  }
-}
-async function writeSeoSettings(input) {
-  const settings = validateSettings(input);
-  const file = settingsFile();
-  await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  try {
-    await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
-    await rename(temporary, file);
-    lastPublished = settings;
-  } finally {
-    await rm(temporary, { force: true });
-  }
-  return settings;
-}
-function escapeMarkup(value) {
-  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
-}
-function renderSeoHead(template, settings, indexable) {
-  const { siteUrl, imageUrl, verification } = settings;
-  const graph = {
-    "@context": "https://schema.org",
-    "@graph": [
-      { "@type": "Organization", "@id": siteUrl + "#organization", name: "LeadsArrow", url: siteUrl },
-      { "@type": "WebSite", name: "LeadsArrow", url: siteUrl, publisher: { "@id": siteUrl + "#organization" } }
-    ]
-  };
-  const { title, description } = settings;
-  const metadata = createHeadTags({
-    title,
-    description,
-    canonical: siteUrl,
-    robots: { index: indexable, follow: true },
-    openGraph: {
-      type: "website",
-      siteName: "LeadsArrow",
-      url: siteUrl,
-      title,
-      description,
-      images: imageUrl ? [{ url: imageUrl }] : void 0
-    },
-    twitter: {
-      cardType: imageUrl ? "summary_large_image" : "summary",
-      title,
-      description,
-      image: imageUrl || void 0
-    },
-    additionalMetaTags: verification ? [{ name: "google-site-verification", content: verification }] : void 0
-  });
-  const structuredData = `<script type="application/ld+json">${serializeJsonLd(graph)}</script>`;
-  return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => `${metadata}
-    ${structuredData}`);
-}
-function renderSitemap(settings) {
-  return `<?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>${escapeMarkup(settings.siteUrl)}</loc></url></urlset>
-`;
-}
 
 // server/adminAnalytics.ts
 var customer = `COALESCE(u.is_super_admin, 0) = 0 AND COALESCE(u.role, '') <> 'superadmin'
@@ -3465,24 +3319,6 @@ async function getClusterVolume() {
 
 // server/routes/adminRoutes.ts
 var router5 = Router5();
-router5.get("/seo", requireSuperAdminMiddleware, async (_req, res) => {
-  res.set("Cache-Control", "no-store");
-  try {
-    res.json(await readSeoSettings());
-  } catch {
-    res.status(500).json({ error: "The published SEO settings could not be read." });
-  }
-});
-router5.put("/seo", requireSuperAdminMiddleware, async (req, res) => {
-  try {
-    res.json(await writeSeoSettings(req.body));
-  } catch (error) {
-    if (error instanceof InvalidSeoSettings) {
-      return res.status(400).json({ error: error.message });
-    }
-    res.status(500).json({ error: "The server could not save the SEO settings." });
-  }
-});
 router5.get("/users", requireSuperAdminMiddleware, async (_req, res) => {
   try {
     const users = await getAllUsersForAdmin();
@@ -3843,14 +3679,19 @@ router5.post("/leads/upload-stream", requireSuperAdminMiddleware, async (req, re
 });
 var adminRoutes_default = router5;
 
-// server/routes/blogRoutes.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+// server/routes/seoRoutes.ts
 import { Router as Router6 } from "express";
-import { QueryFailedError as QueryFailedError2 } from "typeorm";
 
 // src/data/blog.js
 var BLOG_SLUG_MAX_LENGTH = 120;
 var BLOG_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var BLOG_BLOCK_OPTIONS = {
+  Section: { tone: ["plain", "muted", "accent"], spacing: ["normal", "compact", "roomy"] },
+  Columns: { ratio: ["balanced", "wide-left", "wide-right"] },
+  Spacer: { size: ["medium", "small", "large"] },
+  Callout: { tone: ["info", "highlight"] },
+  Link: { style: ["text", "primary", "secondary"] }
+};
 var BLOG_DETAILS_FIELDS = {
   title: { label: "Post title", type: "text", maxLength: 160 },
   excerpt: { label: "Excerpt", type: "textarea", maxLength: 320 },
@@ -3863,6 +3704,20 @@ var BLOG_DETAILS_FIELDS = {
 var EMPTY_BLOG_DETAILS = Object.fromEntries(
   Object.keys(BLOG_DETAILS_FIELDS).map((key) => [key, ""])
 );
+function blogVideoEmbed(value) {
+  const source = blogWebUrl(value);
+  if (!source) return void 0;
+  const url = new URL(source);
+  const host = url.hostname.replace(/^www\./, "");
+  if (["youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com"].includes(host)) {
+    const id = host === "youtu.be" ? url.pathname.slice(1) : url.pathname.startsWith("/embed/") ? url.pathname.slice(7) : url.pathname.startsWith("/shorts/") ? url.pathname.slice(8) : url.searchParams.get("v");
+    return /^[A-Za-z0-9_-]{11}$/.test(id || "") ? `https://www.youtube-nocookie.com/embed/${id}` : void 0;
+  }
+  if (host === "vimeo.com" || host === "player.vimeo.com") {
+    const id = url.pathname.match(/^\/(?:video\/)?(\d{5,12})\/?$/)?.[1];
+    if (id) return `https://player.vimeo.com/video/${id}`;
+  }
+}
 function blogWebUrl(value) {
   try {
     const url = new URL(value);
@@ -3872,6 +3727,411 @@ function blogWebUrl(value) {
   }
 }
 
+// src/data/publicSeo.js
+var EMPTY_PAGE_SEO = {
+  title: "",
+  description: "",
+  imageUrl: "",
+  indexable: true
+};
+var PAGE_SEO_LIMITS = {
+  title: 150,
+  description: 500,
+  imageUrl: 2048
+};
+
+// server/seo.ts
+import { randomUUID } from "node:crypto";
+import { serializeJsonLd } from "@power-seo/core";
+import { createHeadTags } from "@power-seo/meta";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
+import path from "node:path";
+var InvalidSeoSettings = class extends Error {
+};
+function validatePageSeo(input) {
+  const value = { ...EMPTY_PAGE_SEO };
+  if (input?.indexable !== void 0) value.indexable = input.indexable;
+  if (typeof value.indexable !== "boolean") throw new InvalidSeoSettings("Choose an indexing setting.");
+  for (const [field, limit] of Object.entries(PAGE_SEO_LIMITS)) {
+    const key = field;
+    const fieldValue = input?.[key] ?? EMPTY_PAGE_SEO[key];
+    if (typeof fieldValue !== "string" || fieldValue.trim().length > limit) {
+      throw new InvalidSeoSettings(`Check the ${field} field (maximum ${limit} characters).`);
+    }
+    value[key] = fieldValue.trim();
+  }
+  if (value.imageUrl) value.imageUrl = httpUrl(value.imageUrl, false);
+  return value;
+}
+function httpUrl(value, homepage) {
+  let url;
+  try {
+    url = new URL(value);
+  } catch {
+    throw new InvalidSeoSettings("Enter a complete URL starting with https:// or http://.");
+  }
+  if (!["https:", "http:"].includes(url.protocol) || url.username || url.password || url.hash) {
+    throw new InvalidSeoSettings("Use an HTTP or HTTPS URL without credentials or a fragment.");
+  }
+  if (homepage && (url.pathname !== "/" || url.search)) {
+    throw new InvalidSeoSettings("The canonical homepage must be the root URL of your website.");
+  }
+  return url.href;
+}
+function validateSettings(input) {
+  function field(key, max, required = false) {
+    const value = input?.[key];
+    if (typeof value !== "string" || value.trim().length > max || required && !value.trim()) {
+      throw new InvalidSeoSettings(`Check the ${key} field (maximum ${max} characters).`);
+    }
+    return value.trim();
+  }
+  const image = field("imageUrl", 2048);
+  const verification = field("verification", 256);
+  if (verification && !/^[\w-]+$/.test(verification)) {
+    throw new InvalidSeoSettings("Paste only the verification code from the Google HTML tag.");
+  }
+  if (typeof input?.indexable !== "boolean") throw new InvalidSeoSettings("Choose an indexing setting.");
+  return {
+    title: field("title", 150, true),
+    description: field("description", 500, true),
+    siteUrl: httpUrl(field("siteUrl", 2048, true), true),
+    imageUrl: image ? httpUrl(image, false) : "",
+    verification,
+    indexable: input.indexable
+  };
+}
+function settingsFile() {
+  return process.env.SEO_SETTINGS_FILE || path.join(homedir(), ".leadsarrow", "seo.json");
+}
+function defaultSeoSettings() {
+  let siteUrl = "https://aliceblue-kudu-967560.hostingersite.com/";
+  if (process.env.APP_URL) {
+    try {
+      siteUrl = new URL(httpUrl(process.env.APP_URL.trim(), false)).origin + "/";
+    } catch {
+    }
+  }
+  return {
+    title: "LeadsArrow | B2B Lead Finder & Company Database",
+    description: "Find B2B decision makers by industry, location and buying intent. Discover verified business contacts and organize prospect lists with LeadsArrow.",
+    siteUrl,
+    imageUrl: "",
+    verification: "",
+    indexable: true
+  };
+}
+async function readSeoSettings() {
+  try {
+    return validateSettings(JSON.parse(await readFile(settingsFile(), "utf8")));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return defaultSeoSettings();
+  }
+}
+var lastPublished;
+var reportedReadFailure = false;
+async function readPublicSeoSettings() {
+  try {
+    lastPublished = await readSeoSettings();
+    reportedReadFailure = false;
+    return lastPublished;
+  } catch {
+    if (!reportedReadFailure) console.warn("Unable to read published SEO settings; serving fallback metadata.");
+    reportedReadFailure = true;
+    return lastPublished ?? { ...defaultSeoSettings(), indexable: false };
+  }
+}
+async function readBlogIndexSeo() {
+  try {
+    return validatePageSeo(JSON.parse(await readFile(settingsFile() + ".blog-index", "utf8")));
+  } catch (error) {
+    if (error.code !== "ENOENT") throw error;
+    return { ...EMPTY_PAGE_SEO };
+  }
+}
+async function writeBlogIndexSeo(input) {
+  const settings = validatePageSeo(input);
+  await writeSeoFile(settingsFile() + ".blog-index", settings);
+  return settings;
+}
+async function writeSeoFile(file, settings) {
+  await mkdir(path.dirname(file), { recursive: true });
+  const temporary = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
+    await rename(temporary, file);
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+async function writeSeoSettings(input) {
+  const settings = validateSettings(input);
+  await writeSeoFile(settingsFile(), settings);
+  lastPublished = settings;
+  return settings;
+}
+function escapeMarkup(value) {
+  return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;").replaceAll("'", "&#39;");
+}
+function renderSeoHead(template, settings, indexable, article) {
+  const { siteUrl, imageUrl, verification, title, description } = settings;
+  const homepage = new URL("/", siteUrl).href;
+  const graph = {
+    "@context": "https://schema.org",
+    "@graph": [
+      { "@type": "Organization", "@id": homepage + "#organization", name: "LeadsArrow", url: homepage },
+      { "@type": "WebSite", name: "LeadsArrow", url: homepage, publisher: { "@id": homepage + "#organization" } },
+      ...article ? [{
+        "@type": "BlogPosting",
+        headline: title,
+        description,
+        url: siteUrl,
+        datePublished: article.publishedAt,
+        publisher: { "@id": homepage + "#organization" },
+        ...imageUrl ? { image: imageUrl } : {}
+      }] : []
+    ]
+  };
+  const metadata = createHeadTags({
+    title,
+    description,
+    canonical: siteUrl,
+    robots: { index: indexable, follow: true },
+    openGraph: {
+      type: article ? "article" : "website",
+      siteName: "LeadsArrow",
+      url: siteUrl,
+      title,
+      description,
+      images: imageUrl ? [{ url: imageUrl }] : void 0
+    },
+    twitter: {
+      cardType: imageUrl ? "summary_large_image" : "summary",
+      title,
+      description,
+      image: imageUrl || void 0
+    },
+    additionalMetaTags: verification ? [{ name: "google-site-verification", content: verification }] : void 0
+  });
+  const structuredData = `<script type="application/ld+json">${serializeJsonLd(graph)}</script>`;
+  return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => `${metadata}
+    ${structuredData}`);
+}
+function renderSitemap(urls) {
+  const entries = urls.map((url) => `<url><loc>${escapeMarkup(url)}</loc></url>`).join("\n");
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+${entries}
+</urlset>
+`;
+}
+
+// server/publicSeo.ts
+var HOME = { id: "home", label: "Homepage", path: "/" };
+var BLOG = { id: "blog", label: "Blog index", path: "/blog" };
+var BLOG_DEFAULTS = {
+  title: "LeadsArrow Blog",
+  description: "Articles on B2B prospecting, lead research, and sales workflows.",
+  imageUrl: ""
+};
+var POST_KEY = /^post:([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/;
+var PUBLISHED = "published_at IS NOT NULL AND published_data IS NOT NULL AND deleted_at IS NULL";
+var POST_COLUMNS = "id, slug, revision, published_at AS publishedAt, JSON_EXTRACT(published_data, '$.root.props') AS properties";
+var PublicSeoPageNotFound = class extends Error {
+};
+var PublicSeoConflict = class extends Error {
+};
+function validPublicSlug(slug) {
+  return slug.length <= BLOG_SLUG_MAX_LENGTH && BLOG_SLUG_PATTERN.test(slug);
+}
+function postPath(slug) {
+  return `/blog/${slug}`;
+}
+function properties(post) {
+  return (typeof post.properties === "string" ? JSON.parse(post.properties) : post.properties) ?? {};
+}
+function postDefaults(props) {
+  return {
+    title: props.title || "LeadsArrow Blog",
+    description: props.excerpt || "",
+    imageUrl: blogWebUrl(props.featuredImage) || ""
+  };
+}
+function postEditorSettings(post, home) {
+  const props = properties(post);
+  let seo;
+  try {
+    seo = validatePageSeo(props.seo ?? null);
+  } catch {
+    seo = { ...EMPTY_PAGE_SEO, indexable: false };
+  }
+  return {
+    ...seo,
+    siteUrl: new URL(postPath(post.slug), home.siteUrl).href,
+    verification: "",
+    fallback: postDefaults(props),
+    revision: post.revision
+  };
+}
+function effectiveSettings(editor) {
+  const { fallback, title, description, imageUrl, siteUrl, verification, indexable } = editor;
+  return {
+    title: title || fallback?.title || "",
+    description: description || fallback?.description || "",
+    imageUrl: imageUrl || fallback?.imageUrl || "",
+    siteUrl,
+    verification,
+    indexable
+  };
+}
+async function blogIndexEditorSettings(home) {
+  return {
+    ...await readBlogIndexSeo(),
+    siteUrl: new URL(BLOG.path, home.siteUrl).href,
+    verification: "",
+    fallback: BLOG_DEFAULTS
+  };
+}
+async function findPublishedPost(key, value) {
+  if (!AppDataSource.isInitialized) return void 0;
+  const db = await getDataSource();
+  const [post] = await db.query(
+    `SELECT ${POST_COLUMNS} FROM blog_posts WHERE ${PUBLISHED} AND ${key} = ?`,
+    [value]
+  );
+  return post && validPublicSlug(post.slug) ? post : void 0;
+}
+async function listPublishedPosts() {
+  if (!AppDataSource.isInitialized) return [];
+  const db = await getDataSource();
+  const posts = await db.query(
+    `SELECT ${POST_COLUMNS} FROM blog_posts WHERE ${PUBLISHED} ORDER BY published_at DESC, slug`
+  );
+  return posts.filter((post) => validPublicSlug(post.slug));
+}
+async function listSeoPages() {
+  const posts = await listPublishedPosts();
+  return [
+    HOME,
+    BLOG,
+    ...posts.map((post) => ({ id: `post:${post.id}`, label: postDefaults(properties(post)).title, path: postPath(post.slug) }))
+  ];
+}
+function readPageKey(value) {
+  if (value === void 0 || value === HOME.id) return { type: "home" };
+  if (value === BLOG.id) return { type: "blog" };
+  const match = typeof value === "string" ? POST_KEY.exec(value) : null;
+  if (match) return { type: "post", id: match[1] };
+  throw new InvalidSeoSettings("Select a public page from the SEO page list.");
+}
+async function readSeoPage(value) {
+  const page = readPageKey(value);
+  if (page.type === "home") return readSeoSettings();
+  const home = await readPublicSeoSettings();
+  if (page.type === "blog") return blogIndexEditorSettings(home);
+  const post = await findPublishedPost("id", page.id);
+  if (!post) throw new PublicSeoPageNotFound("Select a published blog post.");
+  return postEditorSettings(post, home);
+}
+async function writeSeoPage(value, input) {
+  const page = readPageKey(value);
+  if (page.type === "home") return writeSeoSettings(input);
+  const home = await readPublicSeoSettings();
+  const seo = validatePageSeo(input);
+  if (page.type === "blog") {
+    await writeBlogIndexSeo(seo);
+    return blogIndexEditorSettings(home);
+  }
+  const post = await findPublishedPost("id", page.id);
+  if (!post) throw new PublicSeoPageNotFound("Select a published blog post.");
+  if (input.revision !== post.revision) throw new PublicSeoConflict("This post changed. Reload its SEO settings before publishing.");
+  const db = await getDataSource();
+  const encoded = JSON.stringify(seo);
+  const result = await db.query(`
+    UPDATE blog_posts
+       SET published_data = JSON_SET(published_data, '$.root.props.seo', JSON_EXTRACT(?, '$')),
+           draft_data = JSON_SET(draft_data, '$.root.props.seo', JSON_EXTRACT(?, '$')),
+           revision = revision + 1, updated_at = CURRENT_TIMESTAMP
+     WHERE id = ? AND revision = ? AND ${PUBLISHED}
+  `, [encoded, encoded, post.id, post.revision]);
+  if (!result.affectedRows) throw new PublicSeoConflict("This post changed. Reload its SEO settings before publishing.");
+  return postEditorSettings({ ...post, properties: { ...properties(post), seo }, revision: post.revision + 1 }, home);
+}
+async function readPublicBlogIndexSeo(home) {
+  try {
+    return effectiveSettings(await blogIndexEditorSettings(home));
+  } catch {
+    return effectiveSettings({
+      ...EMPTY_PAGE_SEO,
+      indexable: false,
+      fallback: BLOG_DEFAULTS,
+      siteUrl: new URL(BLOG.path, home.siteUrl).href,
+      verification: ""
+    });
+  }
+}
+async function readPublicPostSeo(slug, home) {
+  if (!validPublicSlug(slug)) return null;
+  const post = await findPublishedPost("slug", slug);
+  return post ? { settings: effectiveSettings(postEditorSettings(post, home)), publishedAt: post.publishedAt } : null;
+}
+async function listIndexableUrls(home) {
+  const blog = await readPublicBlogIndexSeo(home);
+  const urls = [home, blog].filter((page) => page.indexable).map((page) => page.siteUrl);
+  try {
+    const posts = await listPublishedPosts();
+    urls.push(...posts.map((post) => postEditorSettings(post, home)).filter((page) => page.indexable).map((page) => page.siteUrl));
+  } catch (error) {
+    console.warn("[SEO] Published post URLs unavailable:", error instanceof Error ? error.message : error);
+  }
+  return urls;
+}
+
+// server/routes/seoRoutes.ts
+var router6 = Router6();
+router6.use(requireSuperAdminMiddleware, (req, res, next) => {
+  if (req.user?.isDeactivated) {
+    res.status(403).json({ error: "Account is deactivated.", isDeactivated: true });
+    return;
+  }
+  res.set("Cache-Control", "no-store");
+  next();
+});
+function seoHandler(operation) {
+  return async (req, res) => {
+    try {
+      res.json(await operation(req));
+    } catch (error) {
+      if (error instanceof InvalidSeoSettings) {
+        res.status(400).json({ error: error.message });
+      } else if (error instanceof PublicSeoPageNotFound) {
+        res.status(404).json({ error: error.message });
+      } else if (error instanceof PublicSeoConflict) {
+        res.status(409).json({ error: error.message });
+      } else {
+        console.error("[SEO]", error instanceof Error ? error.message : error);
+        res.status(500).json({ error: "The public SEO settings could not be processed. Please try again." });
+      }
+    }
+  };
+}
+router6.get("/pages", seoHandler(async () => ({ pages: await listSeoPages() })));
+router6.get("/", seoHandler((req) => readSeoPage(req.query.page)));
+router6.put("/", seoHandler((req) => {
+  if (!req.body || typeof req.body !== "object" || Array.isArray(req.body)) {
+    throw new InvalidSeoSettings("Provide SEO settings for the selected public page.");
+  }
+  return writeSeoPage(req.query.page, req.body);
+}));
+var seoRoutes_default = router6;
+
+// server/routes/blogRoutes.ts
+import { randomUUID as randomUUID2 } from "node:crypto";
+import { Router as Router7 } from "express";
+import { QueryFailedError as QueryFailedError3 } from "typeorm";
+
 // server/blogContent.ts
 import sanitizeHtml from "sanitize-html";
 var blockFields = new Map(Object.entries({
@@ -3880,8 +4140,16 @@ var blockFields = new Map(Object.entries({
   Paragraph: { text: 12e3 },
   Image: { url: 2048, alt: 300, caption: 500 },
   Quote: { text: 3e3, attribution: 300 },
-  Link: { url: 2048, label: 160 }
+  Link: { url: 2048, label: 160 },
+  Callout: { title: 200, body: 1e5 },
+  Video: { url: 2048, title: 200 },
+  Divider: {},
+  Spacer: {},
+  Section: {},
+  Columns: {},
+  Gallery: {}
 }));
+var slotFields = /* @__PURE__ */ new Map([["Section", ["body"]], ["Columns", ["left", "right"]]]);
 var richTextOptions = {
   allowedTags: ["p", "br", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "del", "a", "ul", "ol", "li", "blockquote", "code", "pre", "hr"],
   allowedAttributes: {
@@ -3917,43 +4185,86 @@ function validateBlogDetails(value) {
   if (details.featuredImage && !blogWebUrl(details.featuredImage)) return null;
   return details;
 }
-function validatePostData(value) {
-  if (!isRecord(value) || !isRecord(value.root)) return null;
-  const details = validateBlogDetails(value.root.props);
-  if (!details || !Array.isArray(value.content) || value.content.length > 100) return null;
+function validateImages(value) {
+  if (!Array.isArray(value) || value.length > 12) return null;
+  const images = [];
+  for (const image of value) {
+    if (!isRecord(image) || !isText(image.url, 2048) || !isText(image.alt, 300)) return null;
+    if (image.url && !blogWebUrl(image.url)) return null;
+    images.push({ url: image.url, alt: image.alt });
+  }
+  return images;
+}
+function validateBlocks(value, ids, level = 0) {
+  if (!Array.isArray(value) || value.length > 100 || level > 6) return null;
   const content = [];
-  const ids = /* @__PURE__ */ new Set();
-  for (const block of value.content) {
+  for (const block of value) {
     if (!isRecord(block) || typeof block.type !== "string" || !isRecord(block.props)) return null;
     const fields = blockFields.get(block.type);
     const { id } = block.props;
-    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.has(id)) return null;
+    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.size >= 100 || ids.has(id)) return null;
+    ids.add(id);
     const props = { id };
     for (const [field, maxLength] of Object.entries(fields)) {
       const text = block.props[field];
       if (!isText(text, maxLength) || field === "url" && text !== "" && !blogWebUrl(text)) return null;
       props[field] = field === "body" ? sanitizeHtml(text, richTextOptions) : text;
     }
-    ids.add(id);
+    const options = BLOG_BLOCK_OPTIONS[block.type];
+    for (const [field, choices] of Object.entries(options ?? {})) {
+      const selected = block.props[field] ?? choices[0];
+      if (typeof selected !== "string" || !choices.includes(selected)) return null;
+      props[field] = selected;
+    }
+    for (const field of slotFields.get(block.type) ?? []) {
+      const children = validateBlocks(block.props[field], ids, level + 1);
+      if (!children) return null;
+      props[field] = children;
+    }
+    if (block.type === "Gallery") {
+      const images = validateImages(block.props.images);
+      if (!images) return null;
+      props.images = images;
+    }
+    if (block.type === "Video" && props.url && !blogVideoEmbed(props.url)) return null;
     content.push({ type: block.type, props });
   }
-  return { root: { props: details }, content };
+  return content;
+}
+function validatePostData(value) {
+  if (!isRecord(value) || !isRecord(value.root) || !isRecord(value.root.props)) return null;
+  const details = validateBlogDetails(value.root.props);
+  if (!details) return null;
+  const seoInput = value.root.props.seo;
+  if (seoInput !== void 0 && !isRecord(seoInput)) return null;
+  let seo;
+  try {
+    seo = validatePageSeo(seoInput ?? null);
+  } catch {
+    return null;
+  }
+  const content = validateBlocks(value.content, /* @__PURE__ */ new Set());
+  return content ? { root: { props: { ...details, seo } }, content } : null;
 }
 function hasPostContent(content) {
   return content.some(({ type, props }) => {
-    if (type === "RichText") {
-      const text = sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} });
-      return Boolean(text.trim());
+    if (type === "Section" || type === "Columns") {
+      return (slotFields.get(type) ?? []).some((field) => hasPostContent(props[field]));
     }
-    if (type === "Image") return Boolean(props.url);
+    if (type === "Gallery") return props.images.some(({ url }) => url);
+    if (type === "Image" || type === "Video") return Boolean(props.url);
     if (type === "Link") return Boolean(props.url && props.label.trim());
-    return Boolean(props.text.trim());
+    if (typeof props.title === "string" && props.title.trim()) return true;
+    if (typeof props.body === "string") {
+      return Boolean(sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} }).trim());
+    }
+    return typeof props.text === "string" && Boolean(props.text.trim());
   });
 }
 
 // server/routes/blogRoutes.ts
-var adminBlogRouter = Router6();
-var publicBlogRouter = Router6();
+var adminBlogRouter = Router7();
+var publicBlogRouter = Router7();
 function validRevision(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -4001,6 +4312,7 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
     res.status(400).json({ error: "Check the post title, field lengths, and featured image URL." });
     return;
   }
+  const canonical = new URL(`/blog/${slug}`, (await readPublicSeoSettings()).siteUrl).href;
   const id = randomUUID2();
   const data = {
     root: { props: details },
@@ -4010,13 +4322,13 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
   try {
     await db.query("INSERT INTO blog_posts (id, slug, draft_data) VALUES (?, ?, ?)", [id, slug, JSON.stringify(data)]);
   } catch (error) {
-    if (error instanceof QueryFailedError2 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+    if (error instanceof QueryFailedError3 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
       res.status(409).json({ error: "That slug is already in use. Posts in the Recycle Bin keep their URLs." });
       return;
     }
     throw error;
   }
-  res.status(201).json({ post: { id, slug, revision: 1, data } });
+  res.status(201).json({ post: { id, slug, revision: 1, data, canonical } });
 }));
 adminBlogRouter.get("/:id", blogHandler(async (req, res) => {
   const db = await getDataSource();
@@ -4028,13 +4340,14 @@ adminBlogRouter.get("/:id", blogHandler(async (req, res) => {
     res.status(404).json({ error: "Blog post not found. Check the Recycle Bin if it was removed." });
     return;
   }
-  res.json({ post: { ...post, data: parsePostData(post.data) } });
+  const canonical = new URL(`/blog/${post.slug}`, (await readPublicSeoSettings()).siteUrl).href;
+  res.json({ post: { ...post, data: parsePostData(post.data), canonical } });
 }));
 adminBlogRouter.put("/:id", blogHandler(async (req, res) => {
   const { revision, publish, data: input } = req.body ?? {};
   const data = validatePostData(input);
   if (!data || !validRevision(revision) || typeof publish !== "boolean") {
-    res.status(400).json({ error: "Check the post details, block text, and image or link URLs." });
+    res.status(400).json({ error: "Check post details, SEO fields, layout depth, and media or link URLs." });
     return;
   }
   if (publish && !hasPostContent(data.content)) {
@@ -4123,13 +4436,14 @@ publicBlogRouter.get("/:slug", blogHandler(async (req, res) => {
 }));
 
 // server/routes/index.ts
-var apiRouter = Router7();
+var apiRouter = Router8();
 apiRouter.use("/auth", authRoutes_default);
 apiRouter.use("/leads/custom", customLeadsRoutes_default);
 apiRouter.use("/leads", leadsRoutes_default);
 apiRouter.use("/lists", savedListsRoutes_default);
 apiRouter.use("/blog", publicBlogRouter);
 apiRouter.use("/admin/blog", adminBlogRouter);
+apiRouter.use("/admin/seo", seoRoutes_default);
 apiRouter.use("/admin", adminRoutes_default);
 var routes_default = apiRouter;
 
@@ -4989,10 +5303,13 @@ async function createApp(projectRoot = process.cwd()) {
   app.use(express.urlencoded({ limit: "500mb", extended: true }));
   app.use(optionalAuthMiddleware);
   app.use(["/api", "/downloads"], (_req, res, next) => {
-    res.set("X-Robots-Tag", "noindex");
+    res.set("X-Robots-Tag", "noindex, nofollow");
     next();
   });
   app.use("/api", routes_default, (_req, res) => res.status(404).json({ error: "API endpoint not found." }));
+  app.use(["/admin", "/superadmin", "/dashboard", "/auth", "/login", "/profile", "/finder", "/lists", "/custom", "/schema"], (_req, res) => {
+    res.set("X-Robots-Tag", "noindex, nofollow").status(404).type("html").send("<h1>Page not found</h1>");
+  });
   const distPath = path2.join(projectRoot, "dist");
   const vite = process.env.NODE_ENV === "production" ? null : await createViteServer({
     root: projectRoot,
@@ -5002,17 +5319,18 @@ async function createApp(projectRoot = process.cwd()) {
   app.get(["/robots.txt", "/sitemap.xml"], async (req, res, next) => {
     try {
       const settings = await readPublicSeoSettings();
+      const urls = await listIndexableUrls(settings);
       res.set("Cache-Control", "no-cache");
       if (req.path === "/robots.txt") {
-        const sitemap = settings.indexable ? `Sitemap: ${settings.siteUrl}sitemap.xml
+        const sitemap = urls.length ? `Sitemap: ${settings.siteUrl}sitemap.xml
 ` : "";
         return res.type("text/plain").send(`User-agent: *
 Disallow: /api/
 Disallow: /downloads/
 ${sitemap}`);
       }
-      if (!settings.indexable) return res.status(404).type("text/plain").send("No indexable pages.");
-      res.type("application/xml").send(renderSitemap(settings));
+      if (!urls.length) return res.status(404).type("text/plain").send("No indexable pages.");
+      res.type("application/xml").send(renderSitemap(urls));
     } catch (error) {
       next(error);
     }
@@ -5024,7 +5342,9 @@ ${sitemap}`);
         readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8")
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
-      const indexable = settings.indexable && req.query.app !== "android" && req.query.platform !== "apk";
+      const privateEntry = Boolean(req.headers.authorization) || req.query.app === "android" || req.query.platform === "apk";
+      const indexable = settings.indexable && !privateEntry;
+      if (privateEntry) res.set("X-Robots-Tag", "noindex, nofollow");
       res.set("Cache-Control", "no-cache, no-store, must-revalidate").type("html").send(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie));
     } catch (error) {
       next(error);
@@ -5032,9 +5352,29 @@ ${sitemap}`);
   });
   app.get(["/blog", "/blog/:slug([a-z0-9-]+)"], async (req, res, next) => {
     try {
-      const template = await readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8");
+      const [home, template] = await Promise.all([
+        readPublicSeoSettings(),
+        readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8")
+      ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
-      res.type("html").send(html.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, "").replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, "<title>LeadsArrow Blog</title>"));
+      const shell = html.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, "");
+      res.set("Cache-Control", "no-cache, no-store, must-revalidate");
+      if (!req.params.slug) {
+        const settings = await readPublicBlogIndexSeo(home);
+        return res.type("html").send(renderSeoHead(shell, settings, settings.indexable));
+      }
+      let article;
+      let unavailable = false;
+      try {
+        article = await readPublicPostSeo(req.params.slug, home);
+      } catch (error) {
+        unavailable = true;
+        console.warn("[SEO] Published post metadata unavailable:", error instanceof Error ? error.message : error);
+      }
+      if (!article) {
+        return res.set("X-Robots-Tag", "noindex, nofollow").status(unavailable ? 503 : 404).type("html").send(shell.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, '<title>LeadsArrow Blog</title><meta name="robots" content="noindex, nofollow">'));
+      }
+      res.type("html").send(renderSeoHead(shell, article.settings, article.settings.indexable, article));
     } catch (error) {
       next(error);
     }

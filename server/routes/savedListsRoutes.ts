@@ -1,30 +1,31 @@
 import { Router } from 'express';
-import { optionalAuthMiddleware } from '../auth.ts';
+import { IsNull, QueryFailedError, type FindOptionsWhere } from 'typeorm';
+import { requireJwtMiddleware } from '../auth.ts';
 import { getDataSource, SecondaryDataSource } from '../dataSource.ts';
 import { SavedList } from '../entities/SavedList.ts';
 
 const router = Router();
+router.use(requireJwtMiddleware, (_req, res, next) => {
+  res.set('Cache-Control', 'no-store');
+  next();
+});
+
+function listOwnership(user: { id: string; isSuperAdmin?: boolean; role?: string }): FindOptionsWhere<SavedList>[] {
+  const items: FindOptionsWhere<SavedList>[] = [{ userId: user.id }];
+  if (user.isSuperAdmin || user.role === 'superadmin') items.push({ userId: IsNull() });
+  return items;
+}
+
+function ownedList(user: Parameters<typeof listOwnership>[0], id: string) {
+  return listOwnership(user).map((owner) => ({ ...owner, id }));
+}
 
 // --- SAVED LEAD LISTS API (Routed to Database with Full Read/Write Privileges) ---
 router.get('/', async (req: any, res) => {
   try {
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    const userId = req.user?.id || req.user?.email ? String(req.user.id || req.user.email) : null;
-    
-    let lists = [];
-    if (userId) {
-      lists = await listRepo
-        .createQueryBuilder('list')
-        .where('list.userId = :userId OR list.userId IS NULL', { userId })
-        .orderBy('list.createdAt', 'DESC')
-        .getMany();
-    } else {
-      lists = await listRepo.find({
-        order: { createdAt: 'DESC' },
-        take: 100
-      });
-    }
+    const lists = await listRepo.find({ where: listOwnership(req.user), order: { createdAt: 'DESC' } });
 
     res.json({
       lists: lists.map((l) => ({
@@ -44,7 +45,7 @@ router.get('/', async (req: any, res) => {
   }
 });
 
-router.post('/', optionalAuthMiddleware, async (req: any, res) => {
+router.post('/', async (req: any, res) => {
   try {
     const body = req.body || {};
     const name = String(body.name || '').trim();
@@ -59,7 +60,7 @@ router.post('/', optionalAuthMiddleware, async (req: any, res) => {
     const listId = body.id && /^[a-zA-Z0-9_\-]+$/.test(body.id)
       ? body.id
       : `list_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
-    const userId = req.user?.id || req.user?.email ? String(req.user.id || req.user.email) : null;
+    const userId = String(req.user.id);
 
     // Tier limits enforcement for Saved Lists:
     // Free: max 5 lists total, max 1,000 leads per list
@@ -111,6 +112,7 @@ router.post('/', optionalAuthMiddleware, async (req: any, res) => {
       }
     }
 
+    const now = new Date();
     const newList = listRepo.create({
       id: listId,
       userId,
@@ -118,10 +120,20 @@ router.post('/', optionalAuthMiddleware, async (req: any, res) => {
       description: body.description ? String(body.description).trim() : null,
       leadIds,
       filterSummary: body.filterSummary ? String(body.filterSummary).trim() : 'Custom Selected B2B Leads',
-      leadCount: leadIds.length || Number(body.leadCount) || 0
+      leadCount: leadIds.length || Number(body.leadCount) || 0,
+      createdAt: now,
+      updatedAt: now
     });
 
-    const saved = await listRepo.save(newList);
+    try {
+      await listRepo.insert(newList);
+    } catch (error) {
+      if (error instanceof QueryFailedError && 'code' in error.driverError && error.driverError.code === 'ER_DUP_ENTRY') {
+        return res.status(409).json({ error: 'That saved list ID already exists.' });
+      }
+      throw error;
+    }
+    const saved = newList;
     res.status(201).json({
       success: true,
       list: {
@@ -142,7 +154,7 @@ router.post('/', optionalAuthMiddleware, async (req: any, res) => {
 });
 
 // --- ADD LEADS TO EXISTING SAVED LIST ---
-router.post('/:id/leads', optionalAuthMiddleware, async (req: any, res) => {
+router.post('/:id/leads', async (req: any, res) => {
   try {
     const listId = req.params.id;
     const body = req.body || {};
@@ -157,22 +169,7 @@ router.post('/:id/leads', optionalAuthMiddleware, async (req: any, res) => {
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
 
-    let list = await listRepo.findOne({ where: { id: listId } });
-    if (!list) {
-      const rows: any = await ds.query('SELECT * FROM saved_lists WHERE id = ?', [listId]);
-      if (rows && rows.length > 0) {
-        const row = rows[0];
-        list = listRepo.create({
-          id: row.id,
-          userId: row.user_id,
-          name: row.name,
-          description: row.description,
-          leadIds: typeof row.lead_ids === 'string' ? JSON.parse(row.lead_ids || '[]') : (row.lead_ids || []),
-          filterSummary: row.filter_summary,
-          leadCount: Number(row.lead_count || 0)
-        });
-      }
-    }
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
 
     if (!list) {
       return res.status(404).json({ error: 'Saved list not found' });
@@ -247,7 +244,7 @@ router.delete('/:id/leads', async (req: any, res) => {
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
 
-    let list = await listRepo.findOne({ where: { id: listId } });
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
     if (!list) {
       return res.status(404).json({ error: 'Saved list not found' });
     }
@@ -298,7 +295,7 @@ router.delete('/:id/leads/:leadId', async (req: any, res) => {
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
 
-    let list = await listRepo.findOne({ where: { id: listId } });
+    const list = await listRepo.findOne({ where: ownedList(req.user, listId) });
     if (!list) {
       return res.status(404).json({ error: 'Saved list not found' });
     }
@@ -343,13 +340,14 @@ router.delete('/:id', async (req: any, res) => {
     const targetId = req.params.id;
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    await listRepo.delete(targetId);
-    await ds.query('DELETE FROM saved_lists WHERE id = ?', [targetId]).catch(() => {});
+    const targetList = await listRepo.findOne({ where: ownedList(req.user, targetId) });
+    if (!targetList) return res.status(404).json({ error: 'Saved list not found.' });
+    await listRepo.delete(targetList.id);
 
     try {
       const ds2 = SecondaryDataSource;
       if (ds2 && ds2.isInitialized) {
-        await ds2.query('DELETE FROM saved_lists WHERE id = ?', [targetId]).catch(() => {});
+        await ds2.query('DELETE FROM saved_lists WHERE id = ? AND user_id <=> ?', [targetId, targetList.userId ?? null]).catch(() => {});
       }
     } catch {}
 
@@ -371,7 +369,7 @@ router.put('/:id', async (req: any, res) => {
 
     const ds = await getDataSource();
     const listRepo = ds.getRepository(SavedList);
-    const targetList = await listRepo.findOne({ where: { id: targetId } });
+    const targetList = await listRepo.findOne({ where: ownedList(req.user, targetId) });
     if (!targetList) {
       return res.status(404).json({ error: 'Saved list not found.' });
     }
@@ -392,8 +390,8 @@ router.put('/:id', async (req: any, res) => {
       const ds2 = SecondaryDataSource;
       if (ds2 && ds2.isInitialized) {
         await ds2.query(
-          'UPDATE saved_lists SET name = ?, description = ?, updated_at = NOW() WHERE id = ?',
-          [saved.name, saved.description, targetId]
+          'UPDATE saved_lists SET name = ?, description = ?, updated_at = NOW() WHERE id = ? AND user_id <=> ?',
+          [saved.name, saved.description, targetId, targetList.userId ?? null]
         ).catch(() => {});
       }
     } catch {}
