@@ -5,6 +5,16 @@ https://aliceblue-kudu-967560.hostingersite.com/
 3. Run the app:
    `npm run dev`
 
+### Lead Finder search with Typesense
+
+The Lead Finder uses Typesense for typo-tolerant keyword search, prefix matches and filters across the shared lead catalog. It searches company, domain, contact name, job title, city, country and industry. MySQL supplies the lead records. Custom Leads, Saved Lists and Revealed Leads keep their existing MySQL search paths.
+
+1. Run a Typesense node or create a Typesense Cloud cluster. Set `TYPESENSE_URL`, `TYPESENSE_SEARCH_API_KEY` and `TYPESENSE_INDEX_API_KEY` in the server environment. Use a search-only key for queries. The index key needs permission to manage the lead collections and alias. Keep both keys on the server.
+2. With access to the MySQL lead shards and the Typesense node, run `npm run search:reindex` to import the catalog and publish the alias. Set `TYPESENSE_LEAD_SHARDS=4` for a development database that only has shard 4. The production default indexes all four shards.
+3. Restart the web app with the same settings. The app retries index updates from its imports and deletions. Run the reindex command after bulk writes made outside the app or to rebuild the index. A rebuild switches the alias after completing the import. Older collections can be removed after confirming the alias points at the new generation.
+
+The app uses MySQL when Typesense is unconfigured, unavailable, or still waiting for its first index. Reindexing needs enough Typesense capacity for the active and replacement collections during the build. See the [Typesense collection aliases documentation](https://typesense.org/docs/latest/api/collection-alias.html) for alias management.
+
 ### Superadmin access
 
 The application reads Superadmin access from `users.is_super_admin` in MySQL. To grant it, verify the account ID in the Hostinger database and set the flag to `1` for that row. Set the flag to `0` to revoke it.

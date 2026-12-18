@@ -7,7 +7,12 @@ import {
   getTertiaryDataSource,
   getDataSource
 } from './dataSource.ts';
+import { In } from 'typeorm';
 import { Lead } from './entities/Lead.ts';
+import { expandFacetValues } from './leadFilters.ts';
+import { searchLeadIndex, type LeadShard, type SearchHit } from './leadSearch.ts';
+import { getSearchShard } from './leadSearchSources.ts';
+import { queueLeadIndexChanges } from './leadSearchSync.ts';
 
 export const FILTER_TAXONOMY = {
   industries: [
@@ -70,11 +75,10 @@ export const FILTER_TAXONOMY = {
 
 function parseArrayParam(param: any): string[] {
   if (!param) return [];
-  if (Array.isArray(param)) return param.filter(Boolean);
-  return String(param)
-    .split(/[|,]/)
-    .map((s) => s.trim())
-    .filter(Boolean);
+  if (Array.isArray(param)) return param.filter((value): value is string => typeof value === 'string' && Boolean(value.trim())).map((value) => value.trim());
+  if (typeof param !== 'string') return [];
+  if (FILTER_TAXONOMY.industries.includes(param.trim())) return [param.trim()];
+  return param.split(param.includes('|') ? '|' : ',').map((value) => value.trim()).filter(Boolean);
 }
 
 function mapEntityToLead(entity: Lead) {
@@ -256,48 +260,57 @@ async function getGlobalMetricsAndFacets(ds: any) {
   return cachedGlobals;
 }
 
-export async function queryLeadsDatabase(params: any = {}, userId?: string | null) {
-  const ds = await getLeadsReadDataSource();
-  const leadRepo = ds.getRepository(Lead);
-  const globals = await getGlobalMetricsAndFacets(ds);
+async function hydrateSearchHits(hits: SearchHit[]) {
+  const groups = new Map<LeadShard, string[]>();
+  for (const { leadId, shard } of hits) {
+    const ids = groups.get(shard) ?? [];
+    ids.push(leadId);
+    groups.set(shard, ids);
+  }
+  const rows = await Promise.all([...groups].map(async ([shard, ids]) => {
+    const db = await getSearchShard(shard);
+    return db.getRepository(Lead).findBy({ id: In(ids) });
+  }));
+  const byId = new Map(rows.flat().map((row) => [row.id, row]));
+  const leads = hits.map(({ leadId }) => byId.get(leadId)).filter((row): row is Lead => Boolean(row));
+  return leads.length === hits.length ? leads.map(mapEntityToLead) : null;
+}
 
+export async function queryLeadsDatabase(params: any = {}, userId?: string | null) {
   const {
     q = '',
-    industries,
-    employeeRanges,
-    revenueRanges,
-    countries,
-    seniorities,
-    departments,
-    verificationStatuses,
-    fundingStages,
-    techStack,
     minIntentScore = 0,
     hasVerifiedEmail = false,
     hasDirectPhone = false,
     onlyCustom = false,
     onlyRevealed = false,
     savedListLeadIds,
-    sortBy = 'buying_intent_score',
+    sortBy: requestedSort = 'buying_intent_score',
     sortOrder = 'desc',
     page = 1,
     pageSize = 25
   } = params;
 
-  const indArr = parseArrayParam(industries);
-  const empArr = parseArrayParam(employeeRanges);
-  const revArr = parseArrayParam(revenueRanges);
-  const countryArr = parseArrayParam(countries);
-  const senArr = parseArrayParam(seniorities);
-  const deptArr = parseArrayParam(departments);
-  const verArr = parseArrayParam(verificationStatuses);
-  const fundArr = parseArrayParam(fundingStages);
-  const techArr = parseArrayParam(techStack);
+  const facetValues = (key: string) => {
+    const repeated = params[`${key}[]`];
+    return parseArrayParam(repeated === undefined ? params[key] : [repeated].flat());
+  };
+  const indArr = facetValues('industries');
+  const empArr = facetValues('employeeRanges');
+  const revArr = facetValues('revenueRanges');
+  const countryArr = facetValues('countries');
+  const senArr = facetValues('seniorities');
+  const deptArr = facetValues('departments');
+  const verArr = facetValues('verificationStatuses');
+  const fundArr = facetValues('fundingStages');
+  const techArr = facetValues('techStack');
+  const sortBy = requestedSort === 'relevance' ? 'buyingIntentScore' : requestedSort;
 
-  const minScore = Number(minIntentScore) || 0;
-  const searchLower = String(q || '').trim();
-  const safePage = Math.max(1, Number(page) || 1);
-  const safePageSize = Math.min(100, Math.max(10, Number(pageSize) || 25));
+  const minScore = Number.isFinite(Number(minIntentScore)) ? Number(minIntentScore) : 0;
+  const searchLower = String(q || '').trim().slice(0, 200);
+  const pageInteger = Math.trunc(Number(page));
+  const safePage = Number.isSafeInteger(pageInteger) ? Math.max(1, pageInteger) : 1;
+  const safePageSize = Math.min(100, Math.max(10, Math.trunc(Number(pageSize)) || 25));
   const offset = (safePage - 1) * safePageSize;
 
   // --- STRICT ISOLATION FOR CUSTOM LEADS (Private to Active User Profile in Database 4) ---
@@ -391,7 +404,54 @@ export async function queryLeadsDatabase(params: any = {}, userId?: string | nul
     }
   }
 
-  // Build query with TypeORM QueryBuilder
+  const savedIdsArr = parseArrayParam(savedListLeadIds);
+  const isRevealedSearch = String(onlyRevealed) === 'true';
+  const verifiedEmailFilter = String(hasVerifiedEmail) === 'true';
+  const directPhoneFilter = String(hasDirectPhone) === 'true';
+  const filterGroups = {
+    industries: indArr, employeeRanges: empArr, revenueRanges: revArr, countries: countryArr,
+    seniorities: senArr, departments: deptArr, verificationStatuses: verArr,
+    fundingStages: fundArr, techStack: techArr
+  };
+  const activeFiltersCount = Object.values(filterGroups).reduce((count, values) => count + values.length, 0)
+    + Number(Boolean(searchLower)) + Number(minScore > 0) + Number(verifiedEmailFilter)
+    + Number(directPhoneFilter) + Number(isRevealedSearch);
+
+  if (!isRevealedSearch && !savedIdsArr.length) {
+    const indexed = await searchLeadIndex({
+      query: searchLower, filters: filterGroups, minIntentScore: minScore,
+      hasVerifiedEmail: verifiedEmailFilter, hasDirectPhone: directPhoneFilter,
+      page: safePage, pageSize: safePageSize, sortBy: String(params.sortBy || 'relevance'), sortOrder: String(sortOrder)
+    });
+    if (indexed) {
+      const leads = await hydrateSearchHits(indexed.hits).catch(() => null);
+      if (leads) {
+        return {
+          leads,
+          pagination: {
+            page: safePage, pageSize: safePageSize, totalCatalogRows: indexed.found,
+            totalPages: Math.max(1, Math.ceil(indexed.found / safePageSize)),
+            estimatedGlobalMatches: indexed.found, totalDatabaseRecords: indexed.total
+          },
+          metrics: {
+            verifiedRatio: leads.length
+              ? Math.round(100 * leads.filter((lead) => lead.verificationStatus === 'Verified').length / leads.length)
+              : 0,
+            avgIntentScore: leads.length
+              ? Math.round(leads.reduce((sum, lead) => sum + lead.buyingIntentScore, 0) / leads.length)
+              : 0,
+            activeFiltersCount
+          },
+          facets: indexed.facets,
+          searchEngine: 'typesense'
+        };
+      }
+    }
+  }
+
+  const ds = await getLeadsReadDataSource();
+  const leadRepo = ds.getRepository(Lead);
+  const globals = await getGlobalMetricsAndFacets(ds);
   const qb = leadRepo.createQueryBuilder('lead');
 
   let hasWhere = false;
@@ -412,53 +472,17 @@ export async function queryLeadsDatabase(params: any = {}, userId?: string | nul
   }
 
   if (revArr.length > 0) {
-    const expandedRevs = new Set<string>();
-    for (const r of revArr) {
-      expandedRevs.add(r);
-      expandedRevs.add(r.replace(/\$([0-9]+)\s*-\s*\$([0-9]+)/, '$$$1 - $2'));
-      expandedRevs.add(r.replace(/\$([0-9]+)\s*-\s*([0-9]+)/, '$$$1 - $$$2'));
-      if (r === '> $1B') { expandedRevs.add('1B+'); expandedRevs.add('> 1B'); }
-      if (r === '$500M - $1B') { expandedRevs.add('$500M - 1B'); }
-      if (r === '$250 - $500M') { expandedRevs.add('$250 - 500M'); }
-      if (r === '$100 - $250M') { expandedRevs.add('$100 - 250M'); }
-      if (r === '$50 - $100M') { expandedRevs.add('$50 - 100M'); }
-      if (r === '$10 - $50M') { expandedRevs.add('$10 - 50M'); }
-      if (r === '$1 - $10M') { expandedRevs.add('$1 - 10M'); }
-      if (r === '$0 - $1M') { expandedRevs.add('$0 - 1M'); expandedRevs.add('< $1M'); }
-    }
-    qb.andWhere('lead.revenue_range IN (:...revenueRanges)', { revenueRanges: Array.from(expandedRevs) });
+    qb.andWhere('lead.revenue_range IN (:...revenueRanges)', { revenueRanges: expandFacetValues('revenueRanges', revArr) });
     hasWhere = true;
   }
 
   if (countryArr.length > 0) {
-    const expandedCountries = new Set<string>();
-    for (const c of countryArr) {
-      expandedCountries.add(c);
-      if (c === 'USA' || c === 'United States') {
-        expandedCountries.add('USA');
-        expandedCountries.add('United States');
-      }
-    }
-    qb.andWhere('lead.country IN (:...countries)', { countries: Array.from(expandedCountries) });
+    qb.andWhere('lead.country IN (:...countries)', { countries: expandFacetValues('countries', countryArr) });
     hasWhere = true;
   }
 
   if (senArr.length > 0) {
-    const expandedSeniorities = new Set<string>();
-    for (const s of senArr) {
-      expandedSeniorities.add(s);
-      if (s === 'C-Level / Founder' || s === 'C-Level') {
-        expandedSeniorities.add('C-Level / Founder');
-        expandedSeniorities.add('C-Level');
-        expandedSeniorities.add('Founder');
-        expandedSeniorities.add('Owner');
-      }
-      if (s === 'VP' || s === 'Vice President') {
-        expandedSeniorities.add('VP');
-        expandedSeniorities.add('Vice President');
-      }
-    }
-    qb.andWhere('lead.seniority IN (:...seniorities)', { seniorities: Array.from(expandedSeniorities) });
+    qb.andWhere('lead.seniority IN (:...seniorities)', { seniorities: expandFacetValues('seniorities', senArr) });
     hasWhere = true;
   }
 
@@ -500,7 +524,6 @@ export async function queryLeadsDatabase(params: any = {}, userId?: string | nul
     hasWhere = true;
   }
 
-  const savedIdsArr = parseArrayParam(savedListLeadIds);
   if (savedIdsArr.length > 0) {
     qb.andWhere('lead.id IN (:...savedIdsArr)', { savedIdsArr });
     hasWhere = true;
@@ -664,7 +687,7 @@ export async function queryLeadsDatabase(params: any = {}, userId?: string | nul
   const sortCol = sortMap[sortBy] || 'lead.buying_intent_score';
   const sortDirection = String(sortOrder).toLowerCase() === 'asc' ? 'ASC' : 'DESC';
 
-  let leads: LeadDTO[] = [];
+  let leads: ReturnType<typeof mapEntityToLead>[] = [];
 
   // ULTRA FAST-PATH:
   // If the query is unfiltered (default view) or sorting is default, do direct single-step fetch
@@ -859,21 +882,7 @@ export async function queryLeadsDatabase(params: any = {}, userId?: string | nul
     metrics: {
       verifiedRatio,
       avgIntentScore,
-      activeFiltersCount:
-        (searchLower ? 1 : 0) +
-        indArr.length +
-        empArr.length +
-        revArr.length +
-        countryArr.length +
-        senArr.length +
-        deptArr.length +
-        verArr.length +
-        fundArr.length +
-        techArr.length +
-        (minScore > 0 ? 1 : 0) +
-        (String(hasVerifiedEmail) === 'true' ? 1 : 0) +
-        (String(hasDirectPhone) === 'true' ? 1 : 0) +
-        (String(onlyRevealed) === 'true' || onlyRevealed === true ? 1 : 0)
+      activeFiltersCount
     },
     facets
   };
@@ -937,7 +946,10 @@ export async function batchInsertLeads(newLeads: any[] = []) {
       });
     });
 
-    await leadRepo.save(entities, { chunk: 500 });
+    await ds.transaction(async (manager) => {
+      await manager.getRepository(Lead).save(entities, { chunk: 500 });
+      await queueLeadIndexChanges(manager, entities.map(({ id }) => id));
+    });
     insertedCount += entities.length;
   }
 

@@ -67,7 +67,8 @@ function WorkspaceContent({ activeView, setActiveView, onToggleLanding }) {
 
   // Fetch B2B leads whenever any filter, sort, or pagination state changes in Redux
   useEffect(() => {
-    dispatch(fetchLeads(filters));
+    const request = dispatch(fetchLeads(filters));
+    return () => request.abort();
   }, [
     dispatch,
     filters.searchQuery,

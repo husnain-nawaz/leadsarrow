@@ -233,6 +233,14 @@ export async function initDatabaseSchema() {
       INDEX workspace_tasks_assignee (assignee_id, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS lead_search_changes (
+      lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      revision CHAR(36) NOT NULL,
+      queued_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      INDEX lead_search_ready (queued_at, lead_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log('TypeORM initialized schema connection.');
   return ds;
 }

@@ -44,11 +44,11 @@ export const performRevealLead = createAsyncThunk(
 
 export const fetchLeads = createAsyncThunk(
   'leads/fetchLeads',
-  async (filters = {}, { getState, rejectWithValue }) => {
+  async (filters = {}, { getState, rejectWithValue, signal }) => {
     try {
       const state = getState();
       const revealedLeadIds = state.leads?.revealedLeadIds || [];
-      const data = await fetchLeadsFromServer({ ...filters, revealedLeadIds });
+      const data = await fetchLeadsFromServer({ ...filters, revealedLeadIds }, signal);
       return data;
     } catch (error) {
       return rejectWithValue(error.message || 'Failed to load B2B leads');
@@ -177,6 +177,8 @@ const initialState = {
     techStack: {}
   },
   executedSql: '',
+  searchRequestId: null,
+  searchEngine: null,
   selectedLeadIds: loadPersistedSelectedLeadIds(),
   revealedLeadIds: loadPersistedRevealedLeadIds(),
   activeLead: null,
@@ -269,12 +271,16 @@ const leadsSlice = createSlice({
           persistRevealedLeadIds(state.revealedLeadIds);
         }
       })
-      .addCase(fetchLeads.pending, (state) => {
+      .addCase(fetchLeads.pending, (state, action) => {
+        state.searchRequestId = action.meta.requestId;
         state.loading = true;
         state.error = null;
       })
       .addCase(fetchLeads.fulfilled, (state, action) => {
+        if (state.searchRequestId !== action.meta.requestId) return;
+        state.searchRequestId = null;
         state.loading = false;
+        state.searchEngine = action.payload.searchEngine || null;
         const serverLeads = action.payload.leads || [];
         const requestedPageSize = action.payload.pagination?.pageSize || 25;
         
@@ -286,8 +292,10 @@ const leadsSlice = createSlice({
         state.executedSql = action.payload.executedSql || '';
       })
       .addCase(fetchLeads.rejected, (state, action) => {
+        if (state.searchRequestId !== action.meta.requestId) return;
+        state.searchRequestId = null;
         state.loading = false;
-        state.error = action.payload;
+        if (!action.meta.aborted) state.error = action.payload;
       })
       .addCase(addCustomLead.fulfilled, (state, action) => {
         state.isAddLeadModalOpen = false;

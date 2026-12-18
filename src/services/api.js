@@ -139,18 +139,13 @@ export function fetchPublishedBlogPostApi(slug, signal) {
   return apiRequest(`/api/blog/${encodeURIComponent(slug)}`, { authenticated: false, signal });
 }
 
-export async function fetchLeadsFromServer(filters) {
+export async function fetchLeadsFromServer(filters, signal) {
   const params = new URLSearchParams();
   if (filters.searchQuery) params.set('q', filters.searchQuery);
-  if (filters.industries?.length) params.set('industries', filters.industries.join('|'));
-  if (filters.employeeRanges?.length) params.set('employeeRanges', filters.employeeRanges.join('|'));
-  if (filters.revenueRanges?.length) params.set('revenueRanges', filters.revenueRanges.join('|'));
-  if (filters.countries?.length) params.set('countries', filters.countries.join('|'));
-  if (filters.seniorities?.length) params.set('seniorities', filters.seniorities.join('|'));
-  if (filters.departments?.length) params.set('departments', filters.departments.join('|'));
-  if (filters.verificationStatuses?.length) params.set('verificationStatuses', filters.verificationStatuses.join('|'));
-  if (filters.fundingStages?.length) params.set('fundingStages', filters.fundingStages.join('|'));
-  if (filters.techStack?.length) params.set('techStack', filters.techStack.join('|'));
+  for (const key of ['industries', 'employeeRanges', 'revenueRanges', 'countries', 'seniorities',
+    'departments', 'verificationStatuses', 'fundingStages', 'techStack']) {
+    for (const value of filters[key] || []) params.append(`${key}[]`, value);
+  }
   if (filters.minIntentScore > 0) params.set('minIntentScore', String(filters.minIntentScore));
   if (filters.hasVerifiedEmail) params.set('hasVerifiedEmail', 'true');
   if (filters.hasDirectPhone) params.set('hasDirectPhone', 'true');
@@ -167,7 +162,7 @@ export async function fetchLeadsFromServer(filters) {
   params.set('page', String(filters.page || 1));
   params.set('pageSize', String(filters.pageSize || 25));
 
-  return apiRequest(`/api/leads?${params.toString()}`);
+  return apiRequest(`/api/leads?${params.toString()}`, { signal });
 }
 
 export async function fetchLeadsByIdsApi(ids) {

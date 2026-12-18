@@ -7,6 +7,7 @@ import {
 } from '../auth.ts';
 import { getDataSource, getLeadsDataSource } from '../dataSource.ts';
 import { batchInsertLeads, invalidateGlobalMetricsCache } from '../leadsData.ts';
+import { queueLeadIndexChanges } from '../leadSearchSync.ts';
 import { SavedList } from '../entities/SavedList.ts';
 import { Lead } from '../entities/Lead.ts';
 
@@ -107,7 +108,10 @@ router.delete('/leads/:id', requireSuperAdminMiddleware, async (req: any, res) =
     }
 
     // PERMANENT DELETION: Delete from main database leads table
-    await leadRepo.delete(targetId);
+    await ds2.transaction(async (manager) => {
+      await manager.getRepository(Lead).delete(targetId);
+      await queueLeadIndexChanges(manager, [targetId]);
+    });
 
     // Clean up reference in any user's saved lists
     try {

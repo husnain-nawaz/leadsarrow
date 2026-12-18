@@ -160,7 +160,7 @@ router.get('/', optionalAuthMiddleware, async (req: any, res) => {
     const userId = req.user?.id ? String(req.user.id) : null;
     const result = await queryLeadsDatabase(req.query, userId);
     const elapsed = Date.now() - tStart;
-    console.log(`[QUERY MONITOR] ${elapsed}ms | Filters: ${JSON.stringify(req.query)}`);
+    console.log(`[Lead Search] ${result.searchEngine || 'mysql'} ${elapsed}ms`);
     res.json(result);
   } catch (error: any) {
     const elapsed = Date.now() - tStart;

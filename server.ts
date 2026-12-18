@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { createApp } from './server/app.ts';
 import { initDatabaseSchema } from './server/dataSource.ts';
 import { runGlobalDailyCreditReplenishmentSweep } from './server/auth.ts';
+import { startLeadIndexSync } from './server/leadSearchSync.ts';
 
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;
@@ -10,6 +11,7 @@ async function startServer() {
   // Initialize the MySQL schema and daily credits job.
   try {
     await initDatabaseSchema();
+    startLeadIndexSync();
     await runGlobalDailyCreditReplenishmentSweep();
     // Schedule sweep every 15 minutes (900,000 ms)
     setInterval(() => {

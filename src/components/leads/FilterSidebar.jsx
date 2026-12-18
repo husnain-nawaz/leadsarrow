@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import {
   setSearchQuery,
+  setSortConfig,
   toggleArrayFilter,
   setMinIntentScore,
   setHasVerifiedEmail,
@@ -123,7 +124,7 @@ const TAXONOMY_SECTIONS = [
 export default function FilterSidebar() {
   const dispatch = useDispatch();
   const filters = useSelector((state) => state.filters);
-  const { facets, metrics, loading } = useSelector((state) => state.leads);
+  const { facets, metrics, loading, searchEngine } = useSelector((state) => state.leads);
   const [searchInput, setSearchInput] = useState(filters.searchQuery || '');
 
   // Lock background scrolling when mobile filter drawer is open
@@ -266,6 +267,7 @@ export default function FilterSidebar() {
           <input
             type="text"
             value={searchInput}
+            maxLength={200}
             onChange={(e) => setSearchInput(e.target.value)}
             placeholder="e.g. Vanguard, CTO, .io, Munich..."
             className="w-full pl-9 pr-7 py-2 text-xs bg-slate-50 dark:bg-slate-800/80 border border-slate-200 dark:border-slate-700 rounded-lg text-slate-900 dark:text-white placeholder:text-slate-400 dark:placeholder:text-slate-500 focus:outline-none focus:bg-white dark:focus:bg-slate-800 focus:border-orange-600 transition-colors"
@@ -283,6 +285,15 @@ export default function FilterSidebar() {
             </button>
           )}
         </div>
+        {searchEngine === 'typesense' && filters.searchQuery.trim() && filters.sortBy !== 'relevance' && (
+          <button
+            type="button"
+            onClick={() => dispatch(setSortConfig({ sortBy: 'relevance', sortOrder: 'desc' }))}
+            className="text-xs font-semibold text-orange-600 hover:underline dark:text-orange-400"
+          >
+            Sort by best match
+          </button>
+        )}
 
         {/* High-Intent & Deliverability Toggles */}
         <div className="pt-1 space-y-2">
@@ -351,13 +362,19 @@ export default function FilterSidebar() {
 
       {/* Scrollable Accordion Filter Facets */}
       <div className="flex-1 overflow-y-auto divide-y divide-slate-200 dark:divide-slate-800">
-        {TAXONOMY_SECTIONS.map((section) => {
+        {[
+          ...TAXONOMY_SECTIONS,
+          ...(Object.keys(facets.techStack || {}).length || filters.techStack?.length
+            ? [{ id: 'techStack', label: 'Technology', options: [] }]
+            : [])
+        ].map((section) => {
           const isOpen = Boolean(expandedSections[section.id]);
           const selectedValues = filters[section.id] || [];
           const sectionFacets = facets[section.id] || {};
           const localQuery = (facetSearch[section.id] || '').toLowerCase();
 
-          const visibleOptions = section.options.filter((opt) =>
+          const availableOptions = [...new Set([...section.options, ...Object.keys(sectionFacets), ...selectedValues])];
+          const visibleOptions = availableOptions.filter((opt) =>
             opt.toLowerCase().includes(localQuery)
           );
 
@@ -387,7 +404,7 @@ export default function FilterSidebar() {
 
               {isOpen && (
                 <div className="mt-2 space-y-1.5 pl-1">
-                  {section.options.length > 7 && (
+                  {availableOptions.length > 7 && (
                     <input
                       type="text"
                       value={facetSearch[section.id] || ''}

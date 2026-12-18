@@ -549,6 +549,14 @@ async function initDatabaseSchema() {
       INDEX workspace_tasks_assignee (assignee_id, created_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS lead_search_changes (
+      lead_id VARCHAR(64) NOT NULL PRIMARY KEY,
+      revision CHAR(36) NOT NULL,
+      queued_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
+      INDEX lead_search_ready (queued_at, lead_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log("TypeORM initialized schema connection.");
   return ds;
 }
@@ -1889,6 +1897,285 @@ var customLeadsRoutes_default = router2;
 import { Router as Router3 } from "express";
 
 // server/leadsData.ts
+import { In } from "typeorm";
+
+// server/leadFilters.ts
+var leadFacetFields = {
+  industries: "industry",
+  employeeRanges: "employeeRange",
+  revenueRanges: "revenueRange",
+  countries: "country",
+  seniorities: "seniority",
+  departments: "department",
+  verificationStatuses: "verificationStatus",
+  fundingStages: "fundingStage",
+  techStack: "techStack"
+};
+var aliases = {
+  revenueRanges: [
+    ["$0 - $1M", "$0 - 1M", "< $1M"],
+    ["$1 - $10M", "$1 - 10M"],
+    ["$10 - $50M", "$10 - 50M"],
+    ["$50 - $100M", "$50 - 100M"],
+    ["$100 - $250M", "$100 - 250M"],
+    ["$250 - $500M", "$250 - 500M"],
+    ["$500M - $1B", "$500M - 1B"],
+    ["> $1B", "1B+", "> 1B"]
+  ],
+  countries: [["USA", "United States"]],
+  seniorities: [["C-Level / Founder", "C-Level", "Founder", "Owner"], ["VP", "Vice President"]]
+};
+function canonicalFacetValue(facet, value) {
+  return aliases[facet]?.find((group) => group.includes(value))?.[0] ?? value;
+}
+function expandFacetValues(facet, values) {
+  return [...new Set(values.flatMap((value) => aliases[facet]?.find((group) => group.includes(value)) ?? [value]))];
+}
+
+// server/leadSearch.ts
+import Typesense from "typesense";
+var facetEntries = Object.entries(leadFacetFields);
+var textFields = ["companyName", "domain", "contactName", "contactTitle", "city", "country", "industry"];
+var sortFields = {
+  companyName: "companyName",
+  company_name: "companyName",
+  annualRevenueUsd: "annualRevenueUsd",
+  annual_revenue_usd: "annualRevenueUsd",
+  employeeCount: "employeeCount",
+  employee_count: "employeeCount",
+  buyingIntentScore: "buyingIntentScore",
+  buying_intent_score: "buyingIntentScore",
+  createdAt: "createdAt",
+  created_at: "createdAt"
+};
+var indexSelect = `id, company_name, domain, industry, employee_range, employee_count,
+  revenue_range, annual_revenue_usd, country, city, contact_name, contact_title, seniority, department,
+  verification_status, funding_stage, tech_stack, buying_intent_score, has_direct_phone, created_at`;
+function leadSearchAlias() {
+  const alias = process.env.TYPESENSE_LEADS_ALIAS || "leadsarrow_leads";
+  if (!/^[a-zA-Z0-9_-]{1,40}$/.test(alias)) throw new Error("Invalid TYPESENSE_LEADS_ALIAS.");
+  return alias;
+}
+function leadSearchConfigured() {
+  return Boolean(process.env.TYPESENSE_URL && process.env.TYPESENSE_SEARCH_API_KEY);
+}
+function makeTypesenseClient(apiKey, timeout) {
+  const url = new URL(process.env.TYPESENSE_URL || "");
+  if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.search || url.hash) {
+    throw new Error("TYPESENSE_URL must be an HTTP(S) endpoint.");
+  }
+  return new Typesense.Client({
+    nodes: [{
+      host: url.hostname,
+      port: Number(url.port) || (url.protocol === "https:" ? 443 : 80),
+      protocol: url.protocol === "https:" ? "https" : "http",
+      path: url.pathname.replace(/\/$/, "")
+    }],
+    apiKey,
+    connectionTimeoutSeconds: timeout,
+    numRetries: 0
+  });
+}
+function searchDocumentId(leadId) {
+  return Buffer.from(leadId).toString("base64url");
+}
+function stringList(value) {
+  if (typeof value === "string") {
+    try {
+      value = JSON.parse(value);
+    } catch {
+      return [];
+    }
+  }
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
+}
+function toSearchDocument(row, shard) {
+  const str = (key) => String(row[key] ?? "");
+  const int = (key) => Math.trunc(Number(row[key])) || 0;
+  const leadId = str("id");
+  return {
+    id: searchDocumentId(leadId),
+    leadId,
+    shard,
+    companyName: str("company_name"),
+    domain: str("domain"),
+    contactName: str("contact_name"),
+    contactTitle: str("contact_title"),
+    city: str("city"),
+    industry: str("industry"),
+    country: canonicalFacetValue("countries", str("country")),
+    employeeRange: str("employee_range"),
+    revenueRange: canonicalFacetValue("revenueRanges", str("revenue_range")),
+    seniority: canonicalFacetValue("seniorities", str("seniority")),
+    department: str("department"),
+    verificationStatus: str("verification_status"),
+    fundingStage: str("funding_stage"),
+    techStack: stringList(row.tech_stack),
+    employeeCount: int("employee_count"),
+    annualRevenueUsd: int("annual_revenue_usd"),
+    buyingIntentScore: int("buying_intent_score"),
+    hasDirectPhone: int("has_direct_phone") === 1,
+    createdAt: Math.floor(new Date(str("created_at")).getTime() / 1e3) || 0
+  };
+}
+var client;
+var retryAfter = 0;
+async function searchLeadIndex(input) {
+  if (!leadSearchConfigured() || retryAfter > Date.now()) return null;
+  const entries = facetEntries.filter(([facet]) => input.filters[facet].length);
+  if (entries.some(([facet]) => input.filters[facet].some((value) => /[`\x00-\x1f]/.test(value)))) return null;
+  const filterBy = entries.map(([facet, field2]) => {
+    const values = [...new Set(input.filters[facet].map((value) => canonicalFacetValue(facet, value)))];
+    return field2 + ":=[" + values.map((value) => "`" + value + "`").join(",") + "]";
+  });
+  if (input.minIntentScore > 0) filterBy.push("buyingIntentScore:>=" + Math.ceil(input.minIntentScore));
+  if (input.hasVerifiedEmail) filterBy.push("verificationStatus:=Verified");
+  if (input.hasDirectPhone) filterBy.push("hasDirectPhone:=true");
+  const field = (Object.hasOwn(sortFields, input.sortBy) ? sortFields[input.sortBy] : void 0) || "buyingIntentScore";
+  const direction = input.sortOrder.toLowerCase() === "asc" ? "asc" : "desc";
+  const relevance = Boolean(input.query) && input.sortBy === "relevance";
+  const sort = relevance ? "_text_match:desc,buyingIntentScore:desc" : field + ":" + direction;
+  try {
+    client ??= makeTypesenseClient(process.env.TYPESENSE_SEARCH_API_KEY, 1.5);
+    const result = await client.collections(leadSearchAlias()).documents().search({
+      q: input.query || "*",
+      query_by: textFields,
+      query_by_weights: [8, 7, 6, 4, 3, 2, 1],
+      prefix: [true, true, true, true, true, true, true],
+      num_typos: [2, 0, 2, 1, 1, 1, 1],
+      drop_tokens_threshold: 0,
+      sort_by: sort,
+      filter_by: filterBy.length ? filterBy.join(" && ") : void 0,
+      include_fields: "id,leadId,shard",
+      highlight_fields: "none",
+      facet_by: input.query || filterBy.length ? facetEntries.map(([, fieldName]) => fieldName) : void 0,
+      max_facet_values: 20,
+      page: input.page,
+      per_page: input.pageSize,
+      search_cutoff_ms: 850
+    });
+    if (result.search_cutoff) return null;
+    const byField = new Map(
+      result.facet_counts?.map((facet) => [facet.field_name, facet.counts])
+    );
+    const facets = Object.fromEntries(facetEntries.map(([name, fieldName]) => [
+      name,
+      Object.fromEntries((byField.get(fieldName) ?? []).map(({ value, count }) => [value, count]))
+    ]));
+    return { hits: (result.hits ?? []).map(({ document: document2 }) => document2), found: result.found, total: result.out_of, facets };
+  } catch (error) {
+    retryAfter = Date.now() + 15e3;
+    const status = error?.httpStatus;
+    console.warn("Typesense lead search unavailable. MySQL fallback active.", status ?? "");
+    return null;
+  }
+}
+
+// server/leadSearchSources.ts
+var sources = {
+  1: getPrimaryDataSource,
+  2: getSecondaryDataSource,
+  3: getTertiaryDataSource,
+  4: getDataSource
+};
+async function getSearchShard(shard) {
+  if (!Object.hasOwn(sources, shard)) throw new Error("Unknown lead search shard.");
+  const source = await sources[shard]();
+  if (!source) throw new Error(`Lead search shard ${shard} is unavailable.`);
+  return source;
+}
+function shardsToIndex() {
+  const raw = (process.env.TYPESENSE_LEAD_SHARDS || "1,2,3,4").split(",").map((item) => item.trim());
+  if (raw.some((item) => !["1", "2", "3", "4"].includes(item))) throw new Error("Invalid TYPESENSE_LEAD_SHARDS.");
+  return [4, 1, 3, 2].filter((shard) => raw.includes(String(shard)));
+}
+
+// server/leadSearchSync.ts
+import { createHash as createHash2, randomUUID as randomUUID2 } from "node:crypto";
+async function queueLeadIndexChanges(manager, ids) {
+  if (!leadSearchConfigured() || !ids.length || !shardsToIndex().includes(4)) return;
+  const revision = randomUUID2();
+  const values = ids.map(() => "(?, ?)").join(", ");
+  await manager.query(
+    `INSERT INTO lead_search_changes (lead_id, revision) VALUES ${values}
+     ON DUPLICATE KEY UPDATE revision = ?, queued_at = CURRENT_TIMESTAMP(6)`,
+    [...ids.flatMap((id) => [id, revision]), revision]
+  );
+}
+async function withIndexLock(run) {
+  const db = await getDataSource();
+  const runner = db.createQueryRunner();
+  const key = "lead_search_" + createHash2("sha256").update(leadSearchAlias()).digest("hex").slice(0, 32);
+  try {
+    await runner.connect();
+    const [row] = await runner.query("SELECT GET_LOCK(?, 0) AS acquired", [key]);
+    if (Number(row.acquired) !== 1) return false;
+    try {
+      await run(async () => {
+        const [owner] = await runner.query("SELECT IS_USED_LOCK(?) = CONNECTION_ID() AS held", [key]);
+        if (Number(owner.held) !== 1) throw new Error("The lead index lock was lost.");
+      });
+      return true;
+    } finally {
+      await runner.query("SELECT RELEASE_LOCK(?)", [key]);
+    }
+  } finally {
+    await runner.release();
+  }
+}
+async function syncLeadIndexChanges() {
+  const apiKey = process.env.TYPESENSE_INDEX_API_KEY;
+  if (!leadSearchConfigured() || !apiKey || !shardsToIndex().includes(4)) return;
+  const db = await getDataSource();
+  const collection = makeTypesenseClient(apiKey, 20).collections(leadSearchAlias());
+  await withIndexLock(async () => {
+    for (let batch = 0; batch < 4; batch++) {
+      const changes = await db.query(
+        "SELECT lead_id, revision FROM lead_search_changes ORDER BY queued_at, lead_id LIMIT 250"
+      );
+      if (!changes.length) return;
+      const ids = changes.map((item) => item.lead_id);
+      const groups = await Promise.all(shardsToIndex().map(async (shard) => {
+        const source = await getSearchShard(shard);
+        const rows = await source.query(
+          `SELECT ${indexSelect} FROM leads WHERE id IN (?)`,
+          [ids]
+        );
+        return rows.map((row) => toSearchDocument(row, shard));
+      }));
+      const indexed = new Map(groups.flat().map((document2) => [document2.leadId, document2]));
+      const upserts = [...indexed.values()];
+      if (upserts.length) await collection.documents().import(upserts, { action: "upsert" });
+      const removed = ids.filter((id) => !indexed.has(id)).map(searchDocumentId);
+      if (removed.length) await collection.documents().delete({ filter_by: "id:=[" + removed.join(",") + "]" });
+      const tuples = changes.map(() => "(?, ?)").join(", ");
+      await db.query(
+        `DELETE FROM lead_search_changes WHERE (lead_id, revision) IN (${tuples})`,
+        changes.flatMap(({ lead_id, revision }) => [lead_id, revision])
+      );
+    }
+  });
+}
+function startLeadIndexSync() {
+  if (!leadSearchConfigured() || !process.env.TYPESENSE_INDEX_API_KEY) return;
+  let running = false;
+  const run = async () => {
+    if (running) return;
+    running = true;
+    try {
+      await syncLeadIndexChanges();
+    } catch (error) {
+      const status = error?.httpStatus;
+      console.warn("Typesense lead index sync could not complete. Pending changes will retry.", status ?? "");
+    } finally {
+      running = false;
+    }
+  };
+  void run();
+  setInterval(run, 15e3);
+}
+
+// server/leadsData.ts
 var FILTER_TAXONOMY = {
   industries: [
     "Business Services",
@@ -1949,8 +2236,10 @@ var FILTER_TAXONOMY = {
 };
 function parseArrayParam(param) {
   if (!param) return [];
-  if (Array.isArray(param)) return param.filter(Boolean);
-  return String(param).split(/[|,]/).map((s) => s.trim()).filter(Boolean);
+  if (Array.isArray(param)) return param.filter((value) => typeof value === "string" && Boolean(value.trim())).map((value) => value.trim());
+  if (typeof param !== "string") return [];
+  if (FILTER_TAXONOMY.industries.includes(param.trim())) return [param.trim()];
+  return param.split(param.includes("|") ? "|" : ",").map((value) => value.trim()).filter(Boolean);
 }
 function mapEntityToLead(entity) {
   let tech = [];
@@ -2111,45 +2400,54 @@ async function getGlobalMetricsAndFacets(ds) {
   }
   return cachedGlobals;
 }
+async function hydrateSearchHits(hits) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const { leadId, shard } of hits) {
+    const ids = groups.get(shard) ?? [];
+    ids.push(leadId);
+    groups.set(shard, ids);
+  }
+  const rows = await Promise.all([...groups].map(async ([shard, ids]) => {
+    const db = await getSearchShard(shard);
+    return db.getRepository(Lead).findBy({ id: In(ids) });
+  }));
+  const byId = new Map(rows.flat().map((row) => [row.id, row]));
+  const leads = hits.map(({ leadId }) => byId.get(leadId)).filter((row) => Boolean(row));
+  return leads.length === hits.length ? leads.map(mapEntityToLead) : null;
+}
 async function queryLeadsDatabase(params = {}, userId) {
-  const ds = await getLeadsReadDataSource();
-  const leadRepo = ds.getRepository(Lead);
-  const globals = await getGlobalMetricsAndFacets(ds);
   const {
     q = "",
-    industries,
-    employeeRanges,
-    revenueRanges,
-    countries,
-    seniorities,
-    departments,
-    verificationStatuses,
-    fundingStages,
-    techStack,
     minIntentScore = 0,
     hasVerifiedEmail = false,
     hasDirectPhone = false,
     onlyCustom = false,
     onlyRevealed = false,
     savedListLeadIds,
-    sortBy = "buying_intent_score",
+    sortBy: requestedSort = "buying_intent_score",
     sortOrder = "desc",
     page = 1,
     pageSize = 25
   } = params;
-  const indArr = parseArrayParam(industries);
-  const empArr = parseArrayParam(employeeRanges);
-  const revArr = parseArrayParam(revenueRanges);
-  const countryArr = parseArrayParam(countries);
-  const senArr = parseArrayParam(seniorities);
-  const deptArr = parseArrayParam(departments);
-  const verArr = parseArrayParam(verificationStatuses);
-  const fundArr = parseArrayParam(fundingStages);
-  const techArr = parseArrayParam(techStack);
-  const minScore = Number(minIntentScore) || 0;
-  const searchLower = String(q || "").trim();
-  const safePage = Math.max(1, Number(page) || 1);
-  const safePageSize = Math.min(100, Math.max(10, Number(pageSize) || 25));
+  const facetValues = (key) => {
+    const repeated = params[`${key}[]`];
+    return parseArrayParam(repeated === void 0 ? params[key] : [repeated].flat());
+  };
+  const indArr = facetValues("industries");
+  const empArr = facetValues("employeeRanges");
+  const revArr = facetValues("revenueRanges");
+  const countryArr = facetValues("countries");
+  const senArr = facetValues("seniorities");
+  const deptArr = facetValues("departments");
+  const verArr = facetValues("verificationStatuses");
+  const fundArr = facetValues("fundingStages");
+  const techArr = facetValues("techStack");
+  const sortBy = requestedSort === "relevance" ? "buyingIntentScore" : requestedSort;
+  const minScore = Number.isFinite(Number(minIntentScore)) ? Number(minIntentScore) : 0;
+  const searchLower = String(q || "").trim().slice(0, 200);
+  const pageInteger = Math.trunc(Number(page));
+  const safePage = Number.isSafeInteger(pageInteger) ? Math.max(1, pageInteger) : 1;
+  const safePageSize = Math.min(100, Math.max(10, Math.trunc(Number(pageSize)) || 25));
   const offset = (safePage - 1) * safePageSize;
   if (String(onlyCustom) === "true" || onlyCustom === true) {
     if (!userId) {
@@ -2231,6 +2529,61 @@ async function queryLeadsDatabase(params = {}, userId) {
       };
     }
   }
+  const savedIdsArr = parseArrayParam(savedListLeadIds);
+  const isRevealedSearch = String(onlyRevealed) === "true";
+  const verifiedEmailFilter = String(hasVerifiedEmail) === "true";
+  const directPhoneFilter = String(hasDirectPhone) === "true";
+  const filterGroups = {
+    industries: indArr,
+    employeeRanges: empArr,
+    revenueRanges: revArr,
+    countries: countryArr,
+    seniorities: senArr,
+    departments: deptArr,
+    verificationStatuses: verArr,
+    fundingStages: fundArr,
+    techStack: techArr
+  };
+  const activeFiltersCount = Object.values(filterGroups).reduce((count, values) => count + values.length, 0) + Number(Boolean(searchLower)) + Number(minScore > 0) + Number(verifiedEmailFilter) + Number(directPhoneFilter) + Number(isRevealedSearch);
+  if (!isRevealedSearch && !savedIdsArr.length) {
+    const indexed = await searchLeadIndex({
+      query: searchLower,
+      filters: filterGroups,
+      minIntentScore: minScore,
+      hasVerifiedEmail: verifiedEmailFilter,
+      hasDirectPhone: directPhoneFilter,
+      page: safePage,
+      pageSize: safePageSize,
+      sortBy: String(params.sortBy || "relevance"),
+      sortOrder: String(sortOrder)
+    });
+    if (indexed) {
+      const leads2 = await hydrateSearchHits(indexed.hits).catch(() => null);
+      if (leads2) {
+        return {
+          leads: leads2,
+          pagination: {
+            page: safePage,
+            pageSize: safePageSize,
+            totalCatalogRows: indexed.found,
+            totalPages: Math.max(1, Math.ceil(indexed.found / safePageSize)),
+            estimatedGlobalMatches: indexed.found,
+            totalDatabaseRecords: indexed.total
+          },
+          metrics: {
+            verifiedRatio: leads2.length ? Math.round(100 * leads2.filter((lead) => lead.verificationStatus === "Verified").length / leads2.length) : 0,
+            avgIntentScore: leads2.length ? Math.round(leads2.reduce((sum, lead) => sum + lead.buyingIntentScore, 0) / leads2.length) : 0,
+            activeFiltersCount
+          },
+          facets: indexed.facets,
+          searchEngine: "typesense"
+        };
+      }
+    }
+  }
+  const ds = await getLeadsReadDataSource();
+  const leadRepo = ds.getRepository(Lead);
+  const globals = await getGlobalMetricsAndFacets(ds);
   const qb = leadRepo.createQueryBuilder("lead");
   let hasWhere = false;
   if (searchLower) {
@@ -2246,69 +2599,15 @@ async function queryLeadsDatabase(params = {}, userId) {
     hasWhere = true;
   }
   if (revArr.length > 0) {
-    const expandedRevs = /* @__PURE__ */ new Set();
-    for (const r of revArr) {
-      expandedRevs.add(r);
-      expandedRevs.add(r.replace(/\$([0-9]+)\s*-\s*\$([0-9]+)/, "$$$1 - $2"));
-      expandedRevs.add(r.replace(/\$([0-9]+)\s*-\s*([0-9]+)/, "$$$1 - $$$2"));
-      if (r === "> $1B") {
-        expandedRevs.add("1B+");
-        expandedRevs.add("> 1B");
-      }
-      if (r === "$500M - $1B") {
-        expandedRevs.add("$500M - 1B");
-      }
-      if (r === "$250 - $500M") {
-        expandedRevs.add("$250 - 500M");
-      }
-      if (r === "$100 - $250M") {
-        expandedRevs.add("$100 - 250M");
-      }
-      if (r === "$50 - $100M") {
-        expandedRevs.add("$50 - 100M");
-      }
-      if (r === "$10 - $50M") {
-        expandedRevs.add("$10 - 50M");
-      }
-      if (r === "$1 - $10M") {
-        expandedRevs.add("$1 - 10M");
-      }
-      if (r === "$0 - $1M") {
-        expandedRevs.add("$0 - 1M");
-        expandedRevs.add("< $1M");
-      }
-    }
-    qb.andWhere("lead.revenue_range IN (:...revenueRanges)", { revenueRanges: Array.from(expandedRevs) });
+    qb.andWhere("lead.revenue_range IN (:...revenueRanges)", { revenueRanges: expandFacetValues("revenueRanges", revArr) });
     hasWhere = true;
   }
   if (countryArr.length > 0) {
-    const expandedCountries = /* @__PURE__ */ new Set();
-    for (const c of countryArr) {
-      expandedCountries.add(c);
-      if (c === "USA" || c === "United States") {
-        expandedCountries.add("USA");
-        expandedCountries.add("United States");
-      }
-    }
-    qb.andWhere("lead.country IN (:...countries)", { countries: Array.from(expandedCountries) });
+    qb.andWhere("lead.country IN (:...countries)", { countries: expandFacetValues("countries", countryArr) });
     hasWhere = true;
   }
   if (senArr.length > 0) {
-    const expandedSeniorities = /* @__PURE__ */ new Set();
-    for (const s of senArr) {
-      expandedSeniorities.add(s);
-      if (s === "C-Level / Founder" || s === "C-Level") {
-        expandedSeniorities.add("C-Level / Founder");
-        expandedSeniorities.add("C-Level");
-        expandedSeniorities.add("Founder");
-        expandedSeniorities.add("Owner");
-      }
-      if (s === "VP" || s === "Vice President") {
-        expandedSeniorities.add("VP");
-        expandedSeniorities.add("Vice President");
-      }
-    }
-    qb.andWhere("lead.seniority IN (:...seniorities)", { seniorities: Array.from(expandedSeniorities) });
+    qb.andWhere("lead.seniority IN (:...seniorities)", { seniorities: expandFacetValues("seniorities", senArr) });
     hasWhere = true;
   }
   if (deptArr.length > 0) {
@@ -2344,7 +2643,6 @@ async function queryLeadsDatabase(params = {}, userId) {
     qb.andWhere("lead.has_direct_phone = 1");
     hasWhere = true;
   }
-  const savedIdsArr = parseArrayParam(savedListLeadIds);
   if (savedIdsArr.length > 0) {
     qb.andWhere("lead.id IN (:...savedIdsArr)", { savedIdsArr });
     hasWhere = true;
@@ -2645,7 +2943,7 @@ async function queryLeadsDatabase(params = {}, userId) {
     metrics: {
       verifiedRatio,
       avgIntentScore,
-      activeFiltersCount: (searchLower ? 1 : 0) + indArr.length + empArr.length + revArr.length + countryArr.length + senArr.length + deptArr.length + verArr.length + fundArr.length + techArr.length + (minScore > 0 ? 1 : 0) + (String(hasVerifiedEmail) === "true" ? 1 : 0) + (String(hasDirectPhone) === "true" ? 1 : 0) + (String(onlyRevealed) === "true" || onlyRevealed === true ? 1 : 0)
+      activeFiltersCount
     },
     facets
   };
@@ -2698,7 +2996,10 @@ async function batchInsertLeads(newLeads = []) {
         createdAt: item.createdAt ? new Date(item.createdAt) : /* @__PURE__ */ new Date()
       });
     });
-    await leadRepo.save(entities, { chunk: 500 });
+    await ds.transaction(async (manager) => {
+      await manager.getRepository(Lead).save(entities, { chunk: 500 });
+      await queueLeadIndexChanges(manager, entities.map(({ id }) => id));
+    });
     insertedCount += entities.length;
   }
   const totalRecords = await leadRepo.count();
@@ -2913,7 +3214,7 @@ router3.get("/", optionalAuthMiddleware, async (req, res) => {
     const userId = req.user?.id ? String(req.user.id) : null;
     const result = await queryLeadsDatabase(req.query, userId);
     const elapsed = Date.now() - tStart;
-    console.log(`[QUERY MONITOR] ${elapsed}ms | Filters: ${JSON.stringify(req.query)}`);
+    console.log(`[Lead Search] ${result.searchEngine || "mysql"} ${elapsed}ms`);
     res.json(result);
   } catch (error) {
     const elapsed = Date.now() - tStart;
@@ -3464,7 +3765,10 @@ router5.delete("/leads/:id", requireSuperAdminMiddleware, async (req, res) => {
         message: "Lead was not found in core database or was already removed."
       });
     }
-    await leadRepo.delete(targetId);
+    await ds2.transaction(async (manager) => {
+      await manager.getRepository(Lead).delete(targetId);
+      await queueLeadIndexChanges(manager, [targetId]);
+    });
     try {
       const ds3 = await getDataSource();
       await ds3.query(
@@ -3808,7 +4112,7 @@ var PAGE_SEO_LIMITS = {
 };
 
 // server/seo.ts
-import { randomUUID as randomUUID2 } from "node:crypto";
+import { randomUUID as randomUUID3 } from "node:crypto";
 import { serializeJsonLd } from "@power-seo/core";
 import { createHeadTags } from "@power-seo/meta";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -3925,7 +4229,7 @@ async function writeBlogIndexSeo(input) {
 }
 async function writeSeoFile(file, settings) {
   await mkdir(path.dirname(file), { recursive: true });
-  const temporary = `${file}.${randomUUID2()}.tmp`;
+  const temporary = `${file}.${randomUUID3()}.tmp`;
   try {
     await writeFile(temporary, JSON.stringify(settings), { flag: "wx", mode: 384 });
     await rename(temporary, file);
@@ -4195,7 +4499,7 @@ router6.put("/", seoHandler((req) => {
 var seoRoutes_default = router6;
 
 // server/routes/accessRoutes.ts
-import { randomUUID as randomUUID3 } from "node:crypto";
+import { randomUUID as randomUUID4 } from "node:crypto";
 import bcrypt2 from "bcryptjs";
 import { Router as Router7 } from "express";
 import { QueryFailedError as QueryFailedError3 } from "typeorm";
@@ -4282,7 +4586,7 @@ rolesRouter.get("/", action(async () => {
 rolesRouter.post("/", action(async (req) => {
   const { name, permissions } = roleInput(req.body);
   const db = await getDataSource();
-  await db.query("INSERT INTO dashboard_roles (id, name, permissions) VALUES (?, ?, ?)", [randomUUID3(), name, permissions]);
+  await db.query("INSERT INTO dashboard_roles (id, name, permissions) VALUES (?, ?, ?)", [randomUUID4(), name, permissions]);
   return { success: true };
 }, 201));
 rolesRouter.put("/:id", action(async (req) => {
@@ -4318,7 +4622,7 @@ rolesRouter.post("/accounts", action(async (req) => {
   const db = await getDataSource();
   await db.transaction(async (manager) => {
     const user = manager.create(User, {
-      id: randomUUID3(),
+      id: randomUUID4(),
       name,
       email,
       passwordHash,
@@ -4348,7 +4652,7 @@ rolesRouter.post("/tasks", action(async (req) => {
   if (user.isDeactivated) throw new AccessError(400, "Choose an active account.");
   await db.query(
     "INSERT INTO workspace_tasks (id, assignee_id, title, description) VALUES (?, ?, ?, ?)",
-    [randomUUID3(), user.id, title, description]
+    [randomUUID4(), user.id, title, description]
   );
   return { success: true };
 }, 201));
@@ -4372,7 +4676,7 @@ tasksRouter.put("/:id", action(async (req) => {
 }));
 
 // server/routes/blogRoutes.ts
-import { randomUUID as randomUUID4 } from "node:crypto";
+import { randomUUID as randomUUID5 } from "node:crypto";
 import { Router as Router8 } from "express";
 import { QueryFailedError as QueryFailedError4 } from "typeorm";
 
@@ -4557,10 +4861,10 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
     return;
   }
   const canonical = new URL(`/blog/${slug}`, (await readPublicSeoSettings()).siteUrl).href;
-  const id = randomUUID4();
+  const id = randomUUID5();
   const data = {
     root: { props: details },
-    content: [{ type: "RichText", props: { id: `RichText-${randomUUID4()}`, body: "<p></p>" } }]
+    content: [{ type: "RichText", props: { id: `RichText-${randomUUID5()}`, body: "<p></p>" } }]
   };
   const db = await getDataSource();
   try {
@@ -5637,6 +5941,7 @@ async function startServer() {
   const PORT = Number(process.env.PORT) || 3e3;
   try {
     await initDatabaseSchema();
+    startLeadIndexSync();
     await runGlobalDailyCreditReplenishmentSweep();
     setInterval(() => {
       runGlobalDailyCreditReplenishmentSweep().catch((e) => console.error("[Daily Credit Sweep Error]:", e.message));
