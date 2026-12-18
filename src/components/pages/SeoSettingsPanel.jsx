@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import { Check, CircleAlert, ExternalLink, Search } from 'lucide-react';
+import { generateSerpPreview } from '@power-seo/preview';
 import { fetchSeoSettingsApi, saveSeoSettingsApi } from '../../services/api.js';
 
 const card = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs dark:border-slate-800 dark:bg-slate-950 sm:p-5';
@@ -62,10 +63,16 @@ export default function SeoSettingsPanel() {
   }
 
   const dirty = Object.keys(published).some(key => draft[key] !== published[key]);
+  const preview = generateSerpPreview({
+    title: draft.title.trim(),
+    description: draft.description.trim(),
+    url: draft.siteUrl.trim()
+  });
+  const { titleValidation, descriptionValidation } = preview;
   const checks = [
     [draft.indexable, 'Homepage indexing enabled', 'Homepage indexing disabled'],
-    [draft.title.trim().length > 0 && draft.title.length <= 60, 'Concise search title', 'Aim for a descriptive title around 60 characters or fewer'],
-    [draft.description.trim().length > 0 && draft.description.length <= 160, 'Concise search description', 'Aim for a short, specific search description'],
+    [titleValidation.valid && titleValidation.severity === 'info', 'Search title fits the preview', titleValidation.message],
+    [descriptionValidation.valid && descriptionValidation.severity === 'info', 'Meta description fits the preview', descriptionValidation.message],
     [draft.siteUrl.startsWith('https://'), 'HTTPS canonical URL', 'Use the HTTPS address of the live homepage']
   ];
 
@@ -118,14 +125,14 @@ export default function SeoSettingsPanel() {
           <section className={card}>
             <h3 className="flex items-center gap-2 font-bold"><Search size={16} /> Search result preview</h3>
             <div className="space-y-1 break-words">
-              <p className="text-xs text-slate-600 dark:text-slate-400">{draft.siteUrl}</p>
-              <p className="line-clamp-2 text-lg text-blue-700 dark:text-blue-400">{draft.title}</p>
-              <p className="line-clamp-3 text-sm text-slate-600 dark:text-slate-300">{draft.description}</p>
+              <p className="text-xs text-slate-600 dark:text-slate-400">{preview.displayUrl}</p>
+              <p className="line-clamp-2 text-lg text-blue-700 dark:text-blue-400">{preview.title}</p>
+              <p className="line-clamp-3 text-sm text-slate-600 dark:text-slate-300">{preview.description}</p>
             </div>
             <p className="text-xs text-slate-500 dark:text-slate-400">{draft.title.length} title characters · {draft.description.length} description characters</p>
           </section>
           <section className={card}>
-            <h3 className="font-bold">SEO checks</h3>
+            <h3 className="font-bold">Power SEO checks</h3>
             <ul className="space-y-2">
               {checks.map(([ok, good, hint]) => (
                 <li key={good} className="flex items-start gap-2 text-sm">

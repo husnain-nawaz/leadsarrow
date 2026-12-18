@@ -1,4 +1,6 @@
 import { randomUUID } from 'node:crypto';
+import { serializeJsonLd } from '@power-seo/core';
+import { createHeadTags } from '@power-seo/meta';
 import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
@@ -128,28 +130,30 @@ export function renderSeoHead(template: string, settings: SeoSettings, indexable
       { '@type': 'WebSite', name: 'LeadsArrow', url: siteUrl, publisher: { '@id': siteUrl + '#organization' } }
     ]
   };
-  const title = escapeMarkup(settings.title);
-  const description = escapeMarkup(settings.description);
-  const url = escapeMarkup(siteUrl);
-  const tags = [
-    `<title>${title}</title>`,
-    `<meta name="description" content="${description}">`,
-    `<link rel="canonical" href="${url}">`,
-    `<meta name="robots" content="${indexable ? 'index, follow' : 'noindex, follow'}">`,
-    `<meta property="og:type" content="website">`,
-    `<meta property="og:site_name" content="LeadsArrow">`,
-    `<meta property="og:url" content="${url}">`,
-    `<meta property="og:title" content="${title}">`,
-    `<meta property="og:description" content="${description}">`,
-    `<meta name="twitter:card" content="${imageUrl ? 'summary_large_image' : 'summary'}">`,
-    `<meta name="twitter:title" content="${title}">`,
-    `<meta name="twitter:description" content="${description}">`,
-    imageUrl && `<meta property="og:image" content="${escapeMarkup(imageUrl)}">`,
-    imageUrl && `<meta name="twitter:image" content="${escapeMarkup(imageUrl)}">`,
-    verification && `<meta name="google-site-verification" content="${escapeMarkup(verification)}">`,
-    `<script type="application/ld+json">${JSON.stringify(graph).replaceAll('<', '\\u003c')}</script>`
-  ];
-  return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => tags.filter(Boolean).join('\n    '));
+  const { title, description } = settings;
+  const metadata = createHeadTags({
+    title,
+    description,
+    canonical: siteUrl,
+    robots: { index: indexable, follow: true },
+    openGraph: {
+      type: 'website',
+      siteName: 'LeadsArrow',
+      url: siteUrl,
+      title,
+      description,
+      images: imageUrl ? [{ url: imageUrl }] : undefined
+    },
+    twitter: {
+      cardType: imageUrl ? 'summary_large_image' : 'summary',
+      title,
+      description,
+      image: imageUrl || undefined
+    },
+    additionalMetaTags: verification ? [{ name: 'google-site-verification', content: verification }] : undefined
+  });
+  const structuredData = `<script type="application/ld+json">${serializeJsonLd(graph)}</script>`;
+  return template.replace(/<!-- seo:start -->[\s\S]*?<!-- seo:end -->/, () => `${metadata}\n    ${structuredData}`);
 }
 
 export function renderSitemap(settings: SeoSettings) {

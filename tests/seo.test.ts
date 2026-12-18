@@ -71,6 +71,8 @@ test('published settings control the homepage, crawler files and native app entr
   assert.match(html, /name="description" content="Find &quot;sales&quot; contacts"/);
   assert.match(html, /rel="canonical" href="https:\/\/example\.test\/"/);
   assert.match(html, /property="og:image" content="https:\/\/example\.test\/share.png"/);
+  assert.match(html, /name="twitter:card" content="summary_large_image"/);
+  assert.match(html, /name="twitter:image" content="https:\/\/example\.test\/share.png"/);
   assert.match(html, /name="google-site-verification" content="google-test_token"/);
   assert.match(html, /id="public-landing"/);
   assert.match(html, /<h1[^>]*>The High-Velocity B2B Intelligence Engine/);
