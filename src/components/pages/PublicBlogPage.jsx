@@ -4,6 +4,7 @@ import { ArrowLeft, ArrowUpRight } from 'lucide-react';
 import { blogWebUrl } from '../../data/blog.js';
 import { fetchPublishedBlogPostApi, fetchPublishedBlogPostsApi } from '../../services/api.js';
 import { blogPuckConfig } from './blogPuckConfig.jsx';
+import PublicPageBlocks, { readPageLayout } from './PublicPageBlocks.jsx';
 
 const dateFormat = new Intl.DateTimeFormat('en', { dateStyle: 'long' });
 
@@ -15,6 +16,7 @@ export default function PublicBlogPage({ slug }) {
   const [result, setResult] = useState(null);
   const [problem, setProblem] = useState(null);
   const [retry, setRetry] = useState(0);
+  const layout = slug ? null : readPageLayout('blog');
 
   useEffect(() => {
     const controller = new AbortController();
@@ -59,7 +61,9 @@ export default function PublicBlogPage({ slug }) {
         </main>
       ) : (
         <main aria-busy={!result && !problem} className="mx-auto max-w-6xl px-5 pb-16 pt-10 sm:px-8 sm:pt-16">
-          <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">LeadsArrow Blog</h1>
+          <h1 className="text-4xl font-extrabold tracking-tight sm:text-6xl">{layout?.root.props.title ?? 'LeadsArrow Blog'}</h1>
+          {layout?.root.props.description && <p className="mt-4 max-w-2xl text-lg text-slate-600 dark:text-slate-300">{layout.root.props.description}</p>}
+          <PublicPageBlocks id="blog" data={layout} />
           {result?.posts.length === 0 && <p className="mt-8 border-t border-slate-200 py-6 text-slate-600 dark:border-slate-800 dark:text-slate-400">No posts have been published yet.</p>}
           {result?.posts.length > 0 && (
             <ul className="mt-8 grid gap-4 border-t border-slate-200 pt-6 sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800">

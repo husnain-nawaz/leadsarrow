@@ -21,7 +21,7 @@ function slugFromTitle(title) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, BLOG_SLUG_MAX_LENGTH).replace(/-+$/, '');
 }
 
-export default function BlogAdmin({ editorMode = false }) {
+export default function BlogAdmin() {
   const [posts, setPosts] = useState(null);
   const [listError, setListError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -128,32 +128,28 @@ export default function BlogAdmin({ editorMode = false }) {
   return (
     <section aria-labelledby="blog-admin-heading" aria-busy={posts === null && !listError} className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="blog-admin-heading" className="text-2xl font-bold tracking-tight">{editorMode ? 'Puck Editor' : 'Blog posts'}</h2>
+        <h2 id="blog-admin-heading" className="text-2xl font-bold tracking-tight">Blog posts</h2>
         <div className="flex flex-wrap gap-2">
-          {!editorMode && (
-            <a href="/blog" target="_blank" rel="noreferrer" className={secondaryButton}>
-              View blog <ExternalLink aria-hidden="true" size={14} />
-            </a>
-          )}
+          <a href="/blog" target="_blank" rel="noreferrer" className={secondaryButton}>
+            View blog <ExternalLink aria-hidden="true" size={14} />
+          </a>
           <button type="button" onClick={openNewPost} disabled={creating || busy} className={primaryButton}>
-            <Plus aria-hidden="true" size={16} /> {editorMode ? 'New draft' : 'New post'}
+            <Plus aria-hidden="true" size={16} /> New post
           </button>
         </div>
       </div>
 
       <div className="flex flex-wrap items-center justify-between gap-3">
-        {!editorMode && (
-          <div className="flex flex-wrap gap-2" role="group" aria-label="Post views">
-            <button type="button" className={viewingTrash ? secondaryButton : primaryButton} aria-pressed={!viewingTrash} disabled={busy}
-              onClick={() => { setViewingTrash(false); setSearch(''); }}>
-              Posts {posts && <span className="tabular-nums">({activePosts.length})</span>}
-            </button>
-            <button type="button" className={viewingTrash ? primaryButton : secondaryButton} aria-pressed={viewingTrash} disabled={busy}
-              onClick={() => { setViewingTrash(true); setCreating(false); setSearch(''); }}>
-              <Trash2 aria-hidden="true" size={15} /> Recycle Bin {posts && <span className="tabular-nums">({trashedPosts.length})</span>}
-            </button>
-          </div>
-        )}
+        <div className="flex flex-wrap gap-2" role="group" aria-label="Post views">
+          <button type="button" className={viewingTrash ? secondaryButton : primaryButton} aria-pressed={!viewingTrash} disabled={busy}
+            onClick={() => { setViewingTrash(false); setSearch(''); }}>
+            Posts {posts && <span className="tabular-nums">({activePosts.length})</span>}
+          </button>
+          <button type="button" className={viewingTrash ? primaryButton : secondaryButton} aria-pressed={viewingTrash} disabled={busy}
+            onClick={() => { setViewingTrash(true); setCreating(false); setSearch(''); }}>
+            <Trash2 aria-hidden="true" size={15} /> Recycle Bin {posts && <span className="tabular-nums">({trashedPosts.length})</span>}
+          </button>
+        </div>
         <label className="relative block w-full sm:w-64">
           <Search aria-hidden="true" size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-500" />
           <input type="search" aria-label="Search posts" placeholder="Search posts" className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm dark:border-slate-700 dark:bg-slate-900" value={search} onChange={(event) => setSearch(event.target.value)} />
@@ -239,13 +235,11 @@ export default function BlogAdmin({ editorMode = false }) {
                     </a>
                   )}
                   <button type="button" disabled={busy} aria-busy={pending === post.id || editorPost?.id === post.id} onClick={() => openEditor(post.id)} className={primaryButton} aria-label={`Edit ${post.title} in Puck Editor`}>
-                    <LayoutTemplate aria-hidden="true" size={16} /> Puck Editor
+                    <LayoutTemplate aria-hidden="true" size={16} /> Edit with Puck
                   </button>
-                  {!editorMode && (
-                    <button type="button" disabled={busy} onClick={() => setTrashTarget(post)} className={`${secondaryButton} text-red-700 dark:text-red-400`} aria-label={`Move ${post.title} to the Recycle Bin`}>
-                      <Trash2 aria-hidden="true" size={15} /> Trash
-                    </button>
-                  )}
+                  <button type="button" disabled={busy} onClick={() => setTrashTarget(post)} className={`${secondaryButton} text-red-700 dark:text-red-400`} aria-label={`Move ${post.title} to the Recycle Bin`}>
+                    <Trash2 aria-hidden="true" size={15} /> Trash
+                  </button>
                 </div>
               )}
             </li>

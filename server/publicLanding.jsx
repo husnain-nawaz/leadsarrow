@@ -4,8 +4,17 @@ import LandingPageView from '../src/components/pages/LandingPageView.jsx';
 
 const markupByTheme = new Map();
 
-export function renderPublicLanding(template, cookie = '') {
+/**
+ * @param {string} template
+ * @param {string} [cookie]
+ * @param {import('./pageContent.ts').PageContent | null} [layout]
+ */
+export function renderPublicLanding(template, cookie = '', layout = null) {
   const light = /(?:^|;\s*)leadsarrow_theme=light(?:;|$)/.test(cookie);
+  if (layout) {
+    return template.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, () =>
+      renderToStaticMarkup(<div id="public-landing"><LandingPageView isDark={!light} layout={layout} /></div>));
+  }
   if (!markupByTheme.has(light)) {
     markupByTheme.set(light, renderToStaticMarkup(
       <div id="public-landing"><LandingPageView isDark={!light} /></div>

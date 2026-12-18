@@ -107,12 +107,12 @@ export function createBlogPostApi(post) {
   return apiRequest('/api/admin/blog', { method: 'POST', body: JSON.stringify(post) });
 }
 
-export function fetchAdminBlogPostApi(id) {
-  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}`);
+export function fetchAdminBlogPostApi(id, publishedOnly = false) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}${publishedOnly ? '?scope=public' : ''}`);
 }
 
-export function saveBlogPostApi(id, update) {
-  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}`, {
+export function saveBlogPostApi(id, update, publishedOnly = false) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}${publishedOnly ? '?scope=public' : ''}`, {
     method: 'PUT',
     body: JSON.stringify(update)
   });
@@ -129,6 +129,21 @@ export function restoreBlogPostApi(id, revision, publish) {
   return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}/restore`, {
     method: 'POST',
     body: JSON.stringify({ revision, publish })
+  });
+}
+
+export function fetchAdminPagesApi(signal) {
+  return apiRequest('/api/admin/pages', { signal });
+}
+
+export function fetchAdminPageApi(id) {
+  return apiRequest(`/api/admin/pages/${encodeURIComponent(id)}`);
+}
+
+export function saveAdminPageApi(id, update) {
+  return apiRequest(`/api/admin/pages/${encodeURIComponent(id)}`, {
+    method: 'PUT',
+    body: JSON.stringify(update)
   });
 }
 

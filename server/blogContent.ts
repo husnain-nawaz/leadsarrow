@@ -71,7 +71,7 @@ function validateImages(value: unknown) {
   return images;
 }
 
-function validateBlocks(value: unknown, ids: Set<string>, level = 0): BlogBlock[] | null {
+export function validateBlocks(value: unknown, ids = new Set<string>(), level = 0): BlogBlock[] | null {
   if (!Array.isArray(value) || value.length > 100 || level > 6) return null;
   const content: BlogBlock[] = [];
   for (const block of value) {
@@ -121,7 +121,7 @@ export function validatePostData(value: unknown) {
     return null;
   }
 
-  const content = validateBlocks(value.content, new Set());
+  const content = validateBlocks(value.content);
   return content ? { root: { props: { ...details, seo } }, content } : null;
 }
 

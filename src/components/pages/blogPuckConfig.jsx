@@ -1,7 +1,6 @@
 import React from 'react';
 import { BLOG_BLOCK_OPTIONS, BLOG_DETAILS_FIELDS, BLOG_HEADING_LEVELS, EMPTY_BLOG_DETAILS, blogVideoEmbed, blogWebUrl, getBlogTags } from '../../data/blog.js';
 import { EMPTY_PAGE_SEO } from '../../data/publicSeo.js';
-import './blogRichText.css';
 
 function selectField(label, values) {
   return { type: 'select', label, options: values.map((value) => ({

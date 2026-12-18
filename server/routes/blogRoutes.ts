@@ -10,6 +10,8 @@ import { readPublicSeoSettings } from '../seo.ts';
 export const adminBlogRouter = Router();
 export const publicBlogRouter = Router();
 
+const publishedCondition = 'AND published_at IS NOT NULL AND published_data IS NOT NULL';
+
 function validRevision(value: unknown) {
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
@@ -86,7 +88,7 @@ adminBlogRouter.get('/:id', blogHandler(async (req, res) => {
   const db = await getDataSource();
   const [post] = await db.query(`
     SELECT id, slug, revision, draft_data AS data, published_at AS publishedAt
-    FROM blog_posts WHERE id = ? AND deleted_at IS NULL
+    FROM blog_posts WHERE id = ? AND deleted_at IS NULL ${req.query.scope === 'public' ? publishedCondition : ''}
   `, [req.params.id]);
   if (!post) {
     res.status(404).json({ error: 'Blog post not found. Check the Recycle Bin if it was removed.' });
@@ -113,7 +115,7 @@ adminBlogRouter.put('/:id', blogHandler(async (req, res) => {
   const result = await db.query(`
     UPDATE blog_posts SET draft_data = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
       ${publish ? ', published_data = ?, published_at = COALESCE(published_at, CURRENT_TIMESTAMP)' : ''}
-    WHERE id = ? AND revision = ? AND deleted_at IS NULL
+    WHERE id = ? AND revision = ? AND deleted_at IS NULL ${req.query.scope === 'public' ? publishedCondition : ''}
   `, publish ? [draft, draft, req.params.id, revision] : [draft, req.params.id, revision]);
   if (!result.affectedRows) {
     res.status(409).json({ error: 'This post has changed or moved to the Recycle Bin. Copy your unsaved edits and reopen it.' });

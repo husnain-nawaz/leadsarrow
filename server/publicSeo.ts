@@ -1,13 +1,13 @@
 import { BLOG_SLUG_MAX_LENGTH, BLOG_SLUG_PATTERN, blogWebUrl } from '../src/data/blog.js';
 import { EMPTY_PAGE_SEO } from '../src/data/publicSeo.js';
+import { PUBLIC_SITE_PAGES } from '../src/data/sitePages.js';
 import { AppDataSource, getDataSource } from './dataSource.ts';
 import {
   InvalidSeoSettings, readBlogIndexSeo, readPublicSeoSettings, readSeoSettings,
   validatePageSeo, writeBlogIndexSeo, writeSeoSettings, type PageSeo, type SeoSettings
 } from './seo.ts';
 
-const HOME = { id: 'home', label: 'Homepage', path: '/' };
-const BLOG = { id: 'blog', label: 'Blog index', path: '/blog' };
+const { home: HOME, blog: BLOG } = PUBLIC_SITE_PAGES;
 const BLOG_DEFAULTS = {
   title: 'LeadsArrow Blog',
   description: 'Articles on B2B prospecting, lead research, and sales workflows.',

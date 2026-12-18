@@ -7,6 +7,13 @@ import apiRouter from './routes/index.ts';
 import { readPublicSeoSettings, renderSeoHead, renderSitemap } from './seo.ts';
 import { renderPublicLanding } from './publicLanding.jsx';
 import { listIndexableUrls, readPublicBlogIndexSeo, readPublicPostSeo } from './publicSeo.ts';
+import { readPublishedPageContent } from './pageContent.ts';
+
+function embedPublishedLayout(html: string, id: 'home' | 'blog', content: Awaited<ReturnType<typeof readPublishedPageContent>>) {
+  if (!content) return html;
+  const json = JSON.stringify(content).replaceAll('<', '\\u003c');
+  return html.replace('</body>', () => `<script type="application/json" id="published-page-layout" data-page="${id}">${json}</script></body>`);
+}
 
 export async function createApp(projectRoot = process.cwd()) {
   const app = express();
@@ -50,16 +57,17 @@ export async function createApp(projectRoot = process.cwd()) {
 
   app.get(['/', '/index.html'], async (req, res, next) => {
     try {
-      const [settings, template] = await Promise.all([
+      const [settings, template, layout] = await Promise.all([
         readPublicSeoSettings(),
-        readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8')
+        readFile(path.join(vite ? projectRoot : distPath, 'index.html'), 'utf8'),
+        readPublishedPageContent('home')
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
       const privateEntry = Boolean(req.headers.authorization) || req.query.app === 'android' || req.query.platform === 'apk';
       const indexable = settings.indexable && !privateEntry;
       if (privateEntry) res.set('X-Robots-Tag', 'noindex, nofollow');
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate')
-        .type('html').send(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie));
+        .type('html').send(embedPublishedLayout(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie, layout), 'home', layout));
     } catch (error) {
       next(error);
     }
@@ -75,8 +83,8 @@ export async function createApp(projectRoot = process.cwd()) {
       const shell = html.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, '');
       res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
       if (!req.params.slug) {
-        const settings = await readPublicBlogIndexSeo(home);
-        return res.type('html').send(renderSeoHead(shell, settings, settings.indexable));
+        const [settings, layout] = await Promise.all([readPublicBlogIndexSeo(home), readPublishedPageContent('blog')]);
+        return res.type('html').send(embedPublishedLayout(renderSeoHead(shell, settings, settings.indexable), 'blog', layout));
       }
 
       let article;

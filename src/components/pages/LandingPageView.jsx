@@ -33,10 +33,14 @@ import {
 } from 'lucide-react';
 import { PRICING_PLANS } from '../../data/plans.js';
 
+import PublicPageBlocks from './PublicPageBlocks.jsx';
+import { PAGE_CONTENT_FIELDS } from '../../data/sitePages.js';
+
 export default function LandingPageView({
   user, isDark = true, toggleTheme, onReturnDashboard,
-  onAuth, onUpgrade, onProfile, onSignOut
+  onAuth, onUpgrade, onProfile, onSignOut, layout
 }) {
+  const copy = layout?.root.props;
   const [openFaq, setOpenFaq] = useState(0);
   const [previewLeads, setPreviewLeads] = useState([]);
   const [previewLoading, setPreviewLoading] = useState(true);
@@ -363,9 +367,9 @@ export default function LandingPageView({
           <h1 className={`text-3xl sm:text-5xl md:text-6xl font-black font-display tracking-tight leading-[1.15] break-words ${
             isDark ? 'text-white' : 'text-slate-900'
           }`}>
-            The High-Velocity B2B Intelligence Engine <br className="hidden sm:inline" />
+            {copy?.title ?? PAGE_CONTENT_FIELDS.home.title.defaultValue}{' '}<br className="hidden sm:inline" />
             <span className="bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 bg-clip-text text-transparent">
-              Built for Modern Outbound Teams
+              {copy?.accent ?? PAGE_CONTENT_FIELDS.home.accent.defaultValue}
             </span>
           </h1>
 
@@ -373,7 +377,9 @@ export default function LandingPageView({
           <p className={`max-w-2xl mx-auto text-sm sm:text-lg leading-relaxed font-normal px-2 ${
             isDark ? 'text-slate-300' : 'text-slate-600'
           }`}>
-            Filter 10M+ decision makers by intent signals, funding stages, technographics, and verified emails. Get <strong>100 free credits refreshed every single day</strong> automatically.
+            {copy && copy.description !== PAGE_CONTENT_FIELDS.home.description.defaultValue ? copy.description : <>
+              Filter 10M+ decision makers by intent signals, funding stages, technographics, and verified emails. Get <strong>100 free credits refreshed every single day</strong> automatically.
+            </>}
           </p>
 
           {/* CTA Buttons */}
@@ -622,6 +628,8 @@ export default function LandingPageView({
           </div>
         </div>
       </section>
+
+      <PublicPageBlocks id="home" data={layout} />
 
       {/* Feature Bento Grid */}
       <section id="features" className={`py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? 'bg-slate-900 border-slate-800' : 'bg-slate-100 border-slate-200'}`}>

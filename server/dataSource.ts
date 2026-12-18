@@ -230,6 +230,15 @@ export async function initDatabaseSchema() {
       INDEX lead_search_ready (queued_at, lead_id)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS public_page_content (
+      id VARCHAR(16) NOT NULL PRIMARY KEY,
+      draft_data JSON NOT NULL,
+      published_data JSON NULL,
+      revision INT UNSIGNED NOT NULL,
+      published_at DATETIME NULL
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
   console.log('TypeORM initialized schema connection.');
   return ds;
 }

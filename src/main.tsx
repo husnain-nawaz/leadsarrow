@@ -3,6 +3,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import App from './App.jsx';
 import './index.css';
+import './components/pages/blogRichText.css';
 
 class ErrorBoundary extends React.Component {
   constructor(props) {

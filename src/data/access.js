@@ -1,6 +1,7 @@
 export const DASHBOARD_PERMISSIONS = {
   overview: 'View dashboard analytics',
-  blog: 'Manage Blog and Puck Editor',
+  blog: 'Manage blog posts',
+  pages: 'Manage public pages',
   seo: 'Manage public page SEO',
   ingestion: 'Import leads'
 };

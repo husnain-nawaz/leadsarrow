@@ -15,6 +15,12 @@ The Lead Finder uses Typesense for typo-tolerant keyword search, prefix matches 
 
 The app uses MySQL when Typesense is unconfigured, unavailable, or still waiting for its first index. Reindexing needs enough Typesense capacity for the active and replacement collections during the build. See the [Typesense collection aliases documentation](https://typesense.org/docs/latest/api/collection-alias.html) for alias management.
 
+### Editing site pages
+
+Open **Superadmin → Pages** to find the homepage, blog index, published posts and private workspace screens. **Edit with Puck** opens the public page editor. The homepage editor changes the headline and introduction and adds content below the lead preview. On the blog index, editable content appears above the post list. Private screens are listed for reference.
+
+Page drafts stay private until published. Roles with the Pages permission can edit the built-in public pages. Blog and Power SEO access follow their own role permissions. Create and edit unpublished posts from **Blog**.
+
 ### Superadmin access
 
 The application reads Superadmin access from `users.is_super_admin` in MySQL. To grant it, verify the account ID in the Hostinger database and set the flag to `1` for that row. Set the flag to `0` to revoke it.

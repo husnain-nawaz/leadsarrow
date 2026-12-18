@@ -25,7 +25,8 @@ import { createHash as createHash2, randomUUID } from "node:crypto";
 // src/data/access.js
 var DASHBOARD_PERMISSIONS = {
   overview: "View dashboard analytics",
-  blog: "Manage Blog and Puck Editor",
+  blog: "Manage blog posts",
+  pages: "Manage public pages",
   seo: "Manage public page SEO",
   ingestion: "Import leads"
 };
@@ -544,6 +545,15 @@ async function initDatabaseSchema() {
       revision CHAR(36) NOT NULL,
       queued_at DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
       INDEX lead_search_ready (queued_at, lead_id)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
+  `);
+  await ds.query(`
+    CREATE TABLE IF NOT EXISTS public_page_content (
+      id VARCHAR(16) NOT NULL PRIMARY KEY,
+      draft_data JSON NOT NULL,
+      published_data JSON NULL,
+      revision INT UNSIGNED NOT NULL,
+      published_at DATETIME NULL
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
   console.log("TypeORM initialized schema connection.");
@@ -1288,7 +1298,7 @@ async function updateUserByAdmin(userId, updates = {}) {
 }
 
 // server/routes/index.ts
-import { Router as Router9 } from "express";
+import { Router as Router10 } from "express";
 
 // server/routes/authRoutes.ts
 import { Router } from "express";
@@ -4062,6 +4072,7 @@ import { Router as Router6 } from "express";
 // src/data/blog.js
 var BLOG_SLUG_MAX_LENGTH = 120;
 var BLOG_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var BLOG_HEADING_LEVELS = [2, 3, 4];
 var BLOG_BLOCK_OPTIONS = {
   Section: { tone: ["plain", "muted", "accent"], spacing: ["normal", "compact", "roomy"] },
   Columns: { ratio: ["balanced", "wide-left", "wide-right"] },
@@ -4095,6 +4106,9 @@ function blogVideoEmbed(value) {
     if (id) return `https://player.vimeo.com/video/${id}`;
   }
 }
+function getBlogTags(value = "") {
+  return [...new Set(value.split(",").map((tag) => tag.trim()).filter(Boolean))];
+}
 function blogWebUrl(value) {
   try {
     const url = new URL(value);
@@ -4116,6 +4130,29 @@ var PAGE_SEO_LIMITS = {
   description: 500,
   imageUrl: 2048
 };
+
+// src/data/sitePages.js
+var PUBLIC_SITE_PAGES = {
+  home: { id: "home", label: "Homepage", path: "/" },
+  blog: { id: "blog", label: "Blog index", path: "/blog" }
+};
+var PAGE_CONTENT_FIELDS = {
+  home: {
+    title: { label: "Homepage headline", type: "text", maxLength: 160, defaultValue: "The High-Velocity B2B Intelligence Engine" },
+    accent: { label: "Highlighted headline", type: "text", maxLength: 160, defaultValue: "Built for Modern Outbound Teams" },
+    description: { label: "Homepage introduction", type: "textarea", maxLength: 500, defaultValue: "Filter 10M+ decision makers by intent signals, funding stages, technographics, and verified emails. Get 100 free credits refreshed every single day automatically." }
+  },
+  blog: {
+    title: { label: "Blog index heading", type: "text", maxLength: 160, defaultValue: "LeadsArrow Blog" },
+    description: { label: "Blog introduction", type: "textarea", maxLength: 500, defaultValue: "" }
+  }
+};
+function defaultPageContent(id) {
+  return {
+    root: { props: Object.fromEntries(Object.entries(PAGE_CONTENT_FIELDS[id]).map(([key, field]) => [key, field.defaultValue])) },
+    content: []
+  };
+}
 
 // server/seo.ts
 import { randomUUID as randomUUID3 } from "node:crypto";
@@ -4306,8 +4343,7 @@ ${entries}
 }
 
 // server/publicSeo.ts
-var HOME = { id: "home", label: "Homepage", path: "/" };
-var BLOG = { id: "blog", label: "Blog index", path: "/blog" };
+var { home: HOME, blog: BLOG } = PUBLIC_SITE_PAGES;
 var BLOG_DEFAULTS = {
   title: "LeadsArrow Blog",
   description: "Articles on B2B prospecting, lead research, and sales workflows.",
@@ -4504,12 +4540,273 @@ router6.put("/", seoHandler((req) => {
 }));
 var seoRoutes_default = router6;
 
+// server/routes/pageRoutes.ts
+import { Router as Router7 } from "express";
+
+// server/pageContent.ts
+import { QueryFailedError as QueryFailedError3 } from "typeorm";
+
+// server/blogContent.ts
+import sanitizeHtml from "sanitize-html";
+var blockFields = new Map(Object.entries({
+  RichText: { body: 1e5 },
+  Heading: { text: 300 },
+  Paragraph: { text: 12e3 },
+  Image: { url: 2048, alt: 300, caption: 500 },
+  Quote: { text: 3e3, attribution: 300 },
+  Link: { url: 2048, label: 160 },
+  Callout: { title: 200, body: 1e5 },
+  Video: { url: 2048, title: 200 },
+  Divider: {},
+  Spacer: {},
+  Section: {},
+  Columns: {},
+  Gallery: {}
+}));
+var slotFields = /* @__PURE__ */ new Map([["Section", ["body"]], ["Columns", ["left", "right"]]]);
+var richTextOptions = {
+  allowedTags: ["p", "br", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "del", "a", "ul", "ol", "li", "blockquote", "code", "pre", "hr"],
+  allowedAttributes: {
+    a: ["href", "title", "target", "rel"],
+    ol: ["start", "type"],
+    code: ["class"],
+    "*": ["style"]
+  },
+  allowedClasses: { code: ["language-*"] },
+  allowedStyles: { "*": { "text-align": [/^(?:left|center|right|justify)$/] } },
+  allowedSchemes: ["http", "https", "mailto", "tel"],
+  allowProtocolRelative: false,
+  transformTags: {
+    a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" })
+  }
+};
+function isRecord(value) {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+function isText(value, maxLength) {
+  return typeof value === "string" && value.length <= maxLength;
+}
+function validateBlogDetails(value) {
+  if (!isRecord(value) || !isText(value.title, BLOG_DETAILS_FIELDS.title.maxLength) || !value.title.trim()) {
+    return null;
+  }
+  const details = {};
+  for (const [field, { maxLength }] of Object.entries(BLOG_DETAILS_FIELDS)) {
+    const input = value[field] ?? "";
+    if (!isText(input, maxLength)) return null;
+    details[field] = input.trim();
+  }
+  if (details.featuredImage && !blogWebUrl(details.featuredImage)) return null;
+  return details;
+}
+function validateImages(value) {
+  if (!Array.isArray(value) || value.length > 12) return null;
+  const images = [];
+  for (const image of value) {
+    if (!isRecord(image) || !isText(image.url, 2048) || !isText(image.alt, 300)) return null;
+    if (image.url && !blogWebUrl(image.url)) return null;
+    images.push({ url: image.url, alt: image.alt });
+  }
+  return images;
+}
+function validateBlocks(value, ids = /* @__PURE__ */ new Set(), level = 0) {
+  if (!Array.isArray(value) || value.length > 100 || level > 6) return null;
+  const content = [];
+  for (const block of value) {
+    if (!isRecord(block) || typeof block.type !== "string" || !isRecord(block.props)) return null;
+    const fields = blockFields.get(block.type);
+    const { id } = block.props;
+    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.size >= 100 || ids.has(id)) return null;
+    ids.add(id);
+    const props = { id };
+    for (const [field, maxLength] of Object.entries(fields)) {
+      const text2 = block.props[field];
+      if (!isText(text2, maxLength) || field === "url" && text2 !== "" && !blogWebUrl(text2)) return null;
+      props[field] = field === "body" ? sanitizeHtml(text2, richTextOptions) : text2;
+    }
+    const options = BLOG_BLOCK_OPTIONS[block.type];
+    for (const [field, choices] of Object.entries(options ?? {})) {
+      const selected = block.props[field] ?? choices[0];
+      if (typeof selected !== "string" || !choices.includes(selected)) return null;
+      props[field] = selected;
+    }
+    for (const field of slotFields.get(block.type) ?? []) {
+      const children = validateBlocks(block.props[field], ids, level + 1);
+      if (!children) return null;
+      props[field] = children;
+    }
+    if (block.type === "Gallery") {
+      const images = validateImages(block.props.images);
+      if (!images) return null;
+      props.images = images;
+    }
+    if (block.type === "Video" && props.url && !blogVideoEmbed(props.url)) return null;
+    content.push({ type: block.type, props });
+  }
+  return content;
+}
+function validatePostData(value) {
+  if (!isRecord(value) || !isRecord(value.root) || !isRecord(value.root.props)) return null;
+  const details = validateBlogDetails(value.root.props);
+  if (!details) return null;
+  const seoInput = value.root.props.seo;
+  if (seoInput !== void 0 && !isRecord(seoInput)) return null;
+  let seo;
+  try {
+    seo = validatePageSeo(seoInput ?? null);
+  } catch {
+    return null;
+  }
+  const content = validateBlocks(value.content);
+  return content ? { root: { props: { ...details, seo } }, content } : null;
+}
+function hasPostContent(content) {
+  return content.some(({ type, props }) => {
+    if (type === "Section" || type === "Columns") {
+      return (slotFields.get(type) ?? []).some((field) => hasPostContent(props[field]));
+    }
+    if (type === "Gallery") return props.images.some(({ url }) => url);
+    if (type === "Image" || type === "Video") return Boolean(props.url);
+    if (type === "Link") return Boolean(props.url && props.label.trim());
+    if (typeof props.title === "string" && props.title.trim()) return true;
+    if (typeof props.body === "string") {
+      return Boolean(sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} }).trim());
+    }
+    return typeof props.text === "string" && Boolean(props.text.trim());
+  });
+}
+
+// server/pageContent.ts
+function isSitePageId(value) {
+  return Object.hasOwn(PUBLIC_SITE_PAGES, value);
+}
+function validatePageContent(id, input) {
+  if (!input || typeof input !== "object" || !("root" in input) || !("content" in input)) return null;
+  const root = input.root;
+  if (!root || typeof root !== "object" || !("props" in root) || !root.props || typeof root.props !== "object") return null;
+  const submitted = root.props;
+  const props = {};
+  for (const [key, field] of Object.entries(PAGE_CONTENT_FIELDS[id])) {
+    const value = submitted[key];
+    if (!isText(value, field.maxLength) || key === "title" && !value.trim()) return null;
+    props[key] = value.trim();
+  }
+  const content = validateBlocks(input.content);
+  return content && { root: { props }, content };
+}
+function parseContent(value) {
+  return typeof value === "string" ? JSON.parse(value) : value;
+}
+async function getPageDraft(id) {
+  const db = await getDataSource();
+  const [row] = await db.query(
+    "SELECT draft_data AS data, revision, published_at AS publishedAt FROM public_page_content WHERE id = ?",
+    [id]
+  );
+  return {
+    ...PUBLIC_SITE_PAGES[id],
+    data: row ? parseContent(row.data) : defaultPageContent(id),
+    revision: row?.revision ?? 0,
+    publishedAt: row?.publishedAt ?? null
+  };
+}
+async function savePageDraft(id, data, revision, publish) {
+  const db = await getDataSource();
+  const encoded = JSON.stringify(data);
+  if (revision === 0) {
+    try {
+      await db.query(`
+        INSERT INTO public_page_content (id, draft_data, published_data, revision, published_at)
+        VALUES (?, ?, ?, 1, ${publish ? "CURRENT_TIMESTAMP" : "NULL"})
+      `, [id, encoded, publish ? encoded : null]);
+      return 1;
+    } catch (error) {
+      if (error instanceof QueryFailedError3 && error.driverError.code === "ER_DUP_ENTRY") return null;
+      throw error;
+    }
+  }
+  const result = await db.query(`
+    UPDATE public_page_content SET draft_data = ?, revision = revision + 1
+      ${publish ? ", published_data = ?, published_at = CURRENT_TIMESTAMP" : ""}
+    WHERE id = ? AND revision = ?
+  `, publish ? [encoded, encoded, id, revision] : [encoded, id, revision]);
+  return result.affectedRows ? revision + 1 : null;
+}
+async function readPublishedPageContent(id) {
+  if (!AppDataSource.isInitialized) return null;
+  try {
+    const db = await getDataSource();
+    const [row] = await db.query(
+      "SELECT published_data AS data FROM public_page_content WHERE id = ? AND published_at IS NOT NULL",
+      [id]
+    );
+    return row?.data ? parseContent(row.data) : null;
+  } catch (error) {
+    console.warn("[Public page layout]", id, error?.code ?? "Unavailable");
+    return null;
+  }
+}
+
+// server/routes/pageRoutes.ts
+var privatePages = [
+  { id: "finder", label: "Lead Finder", path: "/#finder" },
+  { id: "lists", label: "Saved Lists", path: "/#lists" },
+  { id: "custom", label: "Custom Leads", path: "/#custom" },
+  { id: "profile", label: "Profile Settings", path: "/#profile" },
+  { id: "schema", label: "Database Architecture", path: "/#schema" },
+  { id: "login", label: "Sign-in and registration", path: "/?app=android" },
+  { id: "superadmin", label: "Superadmin dashboard", path: "/#superadmin" }
+];
+var router7 = Router7();
+router7.use(requireDashboardPermission("pages"), (_req, res, next) => {
+  res.set("Cache-Control", "no-store");
+  next();
+});
+function handlePage(operation) {
+  return async (req, res) => {
+    try {
+      await operation(req, res);
+    } catch (error) {
+      console.error("[Pages]", error instanceof Error ? error.message : error);
+      res.status(500).json({ error: "The page request failed. Try again." });
+    }
+  };
+}
+router7.get("/", handlePage(async (req, res) => {
+  const pages = (await listSeoPages()).map((page) => ({ ...page, visibility: "public" }));
+  const user = req.user;
+  if (isDatabaseSuperadmin(user)) {
+    pages.push(...privatePages.map((page) => ({ ...page, visibility: "private" })));
+  }
+  res.json({ pages });
+}));
+router7.get("/:id", handlePage(async (req, res) => {
+  const { id } = req.params;
+  if (!isSitePageId(id)) return res.status(404).json({ error: "Choose an editable public page." });
+  return res.json({ page: await getPageDraft(id) });
+}));
+router7.put("/:id", handlePage(async (req, res) => {
+  const { id } = req.params;
+  if (!isSitePageId(id)) return res.status(404).json({ error: "Choose an editable public page." });
+  const { revision, publish, data: input } = req.body ?? {};
+  const data = validatePageContent(id, input);
+  if (!data || !Number.isSafeInteger(revision) || revision < 0 || typeof publish !== "boolean") {
+    return res.status(400).json({ error: "Check the page heading, text lengths, and content blocks." });
+  }
+  const nextRevision = await savePageDraft(id, data, revision, publish);
+  if (nextRevision === null) {
+    return res.status(409).json({ error: "This page has changed. Copy your unsaved edits and reopen it." });
+  }
+  return res.json({ revision: nextRevision });
+}));
+var pageRoutes_default = router7;
+
 // server/routes/accessRoutes.ts
 import { randomUUID as randomUUID4 } from "node:crypto";
 import bcrypt2 from "bcryptjs";
-import { Router as Router7 } from "express";
-import { QueryFailedError as QueryFailedError3 } from "typeorm";
-var rolesRouter = Router7();
+import { Router as Router8 } from "express";
+import { QueryFailedError as QueryFailedError4 } from "typeorm";
+var rolesRouter = Router8();
 var AccessError = class extends Error {
   constructor(status, message) {
     super(message);
@@ -4522,7 +4819,7 @@ function action(operation, { status = 200, failure = "Could not save the change.
       res.status(status).json(await operation(req));
     } catch (error) {
       if (error instanceof AccessError) return res.status(error.status).json({ error: error.message });
-      if (error instanceof QueryFailedError3 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+      if (error instanceof QueryFailedError4 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
         return res.status(409).json({ error: "That role name or email already exists." });
       }
       console.error("[Roles]", error instanceof Error ? error.message : error);
@@ -4649,142 +4946,11 @@ rolesRouter.post("/accounts", action(async (req) => {
 
 // server/routes/blogRoutes.ts
 import { randomUUID as randomUUID5 } from "node:crypto";
-import { Router as Router8 } from "express";
-import { QueryFailedError as QueryFailedError4 } from "typeorm";
-
-// server/blogContent.ts
-import sanitizeHtml from "sanitize-html";
-var blockFields = new Map(Object.entries({
-  RichText: { body: 1e5 },
-  Heading: { text: 300 },
-  Paragraph: { text: 12e3 },
-  Image: { url: 2048, alt: 300, caption: 500 },
-  Quote: { text: 3e3, attribution: 300 },
-  Link: { url: 2048, label: 160 },
-  Callout: { title: 200, body: 1e5 },
-  Video: { url: 2048, title: 200 },
-  Divider: {},
-  Spacer: {},
-  Section: {},
-  Columns: {},
-  Gallery: {}
-}));
-var slotFields = /* @__PURE__ */ new Map([["Section", ["body"]], ["Columns", ["left", "right"]]]);
-var richTextOptions = {
-  allowedTags: ["p", "br", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "del", "a", "ul", "ol", "li", "blockquote", "code", "pre", "hr"],
-  allowedAttributes: {
-    a: ["href", "title", "target", "rel"],
-    ol: ["start", "type"],
-    code: ["class"],
-    "*": ["style"]
-  },
-  allowedClasses: { code: ["language-*"] },
-  allowedStyles: { "*": { "text-align": [/^(?:left|center|right|justify)$/] } },
-  allowedSchemes: ["http", "https", "mailto", "tel"],
-  allowProtocolRelative: false,
-  transformTags: {
-    a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" })
-  }
-};
-function isRecord(value) {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-function isText(value, maxLength) {
-  return typeof value === "string" && value.length <= maxLength;
-}
-function validateBlogDetails(value) {
-  if (!isRecord(value) || !isText(value.title, BLOG_DETAILS_FIELDS.title.maxLength) || !value.title.trim()) {
-    return null;
-  }
-  const details = {};
-  for (const [field, { maxLength }] of Object.entries(BLOG_DETAILS_FIELDS)) {
-    const input = value[field] ?? "";
-    if (!isText(input, maxLength)) return null;
-    details[field] = input.trim();
-  }
-  if (details.featuredImage && !blogWebUrl(details.featuredImage)) return null;
-  return details;
-}
-function validateImages(value) {
-  if (!Array.isArray(value) || value.length > 12) return null;
-  const images = [];
-  for (const image of value) {
-    if (!isRecord(image) || !isText(image.url, 2048) || !isText(image.alt, 300)) return null;
-    if (image.url && !blogWebUrl(image.url)) return null;
-    images.push({ url: image.url, alt: image.alt });
-  }
-  return images;
-}
-function validateBlocks(value, ids, level = 0) {
-  if (!Array.isArray(value) || value.length > 100 || level > 6) return null;
-  const content = [];
-  for (const block of value) {
-    if (!isRecord(block) || typeof block.type !== "string" || !isRecord(block.props)) return null;
-    const fields = blockFields.get(block.type);
-    const { id } = block.props;
-    if (!fields || !isText(id, 128) || !/^[a-zA-Z0-9_-]+$/.test(id) || ids.size >= 100 || ids.has(id)) return null;
-    ids.add(id);
-    const props = { id };
-    for (const [field, maxLength] of Object.entries(fields)) {
-      const text2 = block.props[field];
-      if (!isText(text2, maxLength) || field === "url" && text2 !== "" && !blogWebUrl(text2)) return null;
-      props[field] = field === "body" ? sanitizeHtml(text2, richTextOptions) : text2;
-    }
-    const options = BLOG_BLOCK_OPTIONS[block.type];
-    for (const [field, choices] of Object.entries(options ?? {})) {
-      const selected = block.props[field] ?? choices[0];
-      if (typeof selected !== "string" || !choices.includes(selected)) return null;
-      props[field] = selected;
-    }
-    for (const field of slotFields.get(block.type) ?? []) {
-      const children = validateBlocks(block.props[field], ids, level + 1);
-      if (!children) return null;
-      props[field] = children;
-    }
-    if (block.type === "Gallery") {
-      const images = validateImages(block.props.images);
-      if (!images) return null;
-      props.images = images;
-    }
-    if (block.type === "Video" && props.url && !blogVideoEmbed(props.url)) return null;
-    content.push({ type: block.type, props });
-  }
-  return content;
-}
-function validatePostData(value) {
-  if (!isRecord(value) || !isRecord(value.root) || !isRecord(value.root.props)) return null;
-  const details = validateBlogDetails(value.root.props);
-  if (!details) return null;
-  const seoInput = value.root.props.seo;
-  if (seoInput !== void 0 && !isRecord(seoInput)) return null;
-  let seo;
-  try {
-    seo = validatePageSeo(seoInput ?? null);
-  } catch {
-    return null;
-  }
-  const content = validateBlocks(value.content, /* @__PURE__ */ new Set());
-  return content ? { root: { props: { ...details, seo } }, content } : null;
-}
-function hasPostContent(content) {
-  return content.some(({ type, props }) => {
-    if (type === "Section" || type === "Columns") {
-      return (slotFields.get(type) ?? []).some((field) => hasPostContent(props[field]));
-    }
-    if (type === "Gallery") return props.images.some(({ url }) => url);
-    if (type === "Image" || type === "Video") return Boolean(props.url);
-    if (type === "Link") return Boolean(props.url && props.label.trim());
-    if (typeof props.title === "string" && props.title.trim()) return true;
-    if (typeof props.body === "string") {
-      return Boolean(sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} }).trim());
-    }
-    return typeof props.text === "string" && Boolean(props.text.trim());
-  });
-}
-
-// server/routes/blogRoutes.ts
-var adminBlogRouter = Router8();
-var publicBlogRouter = Router8();
+import { Router as Router9 } from "express";
+import { QueryFailedError as QueryFailedError5 } from "typeorm";
+var adminBlogRouter = Router9();
+var publicBlogRouter = Router9();
+var publishedCondition = "AND published_at IS NOT NULL AND published_data IS NOT NULL";
 function validRevision(value) {
   return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
@@ -4842,7 +5008,7 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
   try {
     await db.query("INSERT INTO blog_posts (id, slug, draft_data) VALUES (?, ?, ?)", [id, slug, JSON.stringify(data)]);
   } catch (error) {
-    if (error instanceof QueryFailedError4 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+    if (error instanceof QueryFailedError5 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
       res.status(409).json({ error: "That slug is already in use. Posts in the Recycle Bin keep their URLs." });
       return;
     }
@@ -4854,7 +5020,7 @@ adminBlogRouter.get("/:id", blogHandler(async (req, res) => {
   const db = await getDataSource();
   const [post] = await db.query(`
     SELECT id, slug, revision, draft_data AS data, published_at AS publishedAt
-    FROM blog_posts WHERE id = ? AND deleted_at IS NULL
+    FROM blog_posts WHERE id = ? AND deleted_at IS NULL ${req.query.scope === "public" ? publishedCondition : ""}
   `, [req.params.id]);
   if (!post) {
     res.status(404).json({ error: "Blog post not found. Check the Recycle Bin if it was removed." });
@@ -4879,7 +5045,7 @@ adminBlogRouter.put("/:id", blogHandler(async (req, res) => {
   const result = await db.query(`
     UPDATE blog_posts SET draft_data = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
       ${publish ? ", published_data = ?, published_at = COALESCE(published_at, CURRENT_TIMESTAMP)" : ""}
-    WHERE id = ? AND revision = ? AND deleted_at IS NULL
+    WHERE id = ? AND revision = ? AND deleted_at IS NULL ${req.query.scope === "public" ? publishedCondition : ""}
   `, publish ? [draft, draft, req.params.id, revision] : [draft, req.params.id, revision]);
   if (!result.affectedRows) {
     res.status(409).json({ error: "This post has changed or moved to the Recycle Bin. Copy your unsaved edits and reopen it." });
@@ -4956,7 +5122,7 @@ publicBlogRouter.get("/:slug", blogHandler(async (req, res) => {
 }));
 
 // server/routes/index.ts
-var apiRouter = Router9();
+var apiRouter = Router10();
 apiRouter.use("/auth", authRoutes_default);
 apiRouter.use("/leads/custom", customLeadsRoutes_default);
 apiRouter.use("/leads", leadsRoutes_default);
@@ -4964,16 +5130,17 @@ apiRouter.use("/lists", savedListsRoutes_default);
 apiRouter.use("/blog", publicBlogRouter);
 apiRouter.use("/admin/blog", adminBlogRouter);
 apiRouter.use("/admin/seo", seoRoutes_default);
+apiRouter.use("/admin/pages", pageRoutes_default);
 apiRouter.use("/admin/roles", rolesRouter);
 apiRouter.use("/admin", adminRoutes_default);
 var routes_default = apiRouter;
 
 // server/publicLanding.jsx
-import React2 from "react";
+import React5 from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 // src/components/pages/LandingPageView.jsx
-import React, { useState, useEffect, useRef } from "react";
+import React4, { useState, useEffect, useRef } from "react";
 import {
   Sparkles,
   Zap,
@@ -5102,8 +5269,244 @@ var PRICING_PLANS = [
   }
 ];
 
+// src/components/pages/PublicPageBlocks.jsx
+import React3 from "react";
+import { Render } from "@puckeditor/core/rsc";
+
+// src/components/pages/sitePagePuckConfig.jsx
+import React2 from "react";
+
+// src/components/pages/blogPuckConfig.jsx
+import React from "react";
+import { jsx, jsxs } from "react/jsx-runtime";
+function selectField(label, values) {
+  return { type: "select", label, options: values.map((value) => ({
+    value,
+    label: value[0].toUpperCase() + value.slice(1).replaceAll("-", " ")
+  })) };
+}
+var sectionTones = {
+  plain: "",
+  muted: "bg-slate-100 dark:bg-slate-800",
+  accent: "bg-orange-50 dark:bg-orange-950/40"
+};
+var sectionSpacing = { compact: "p-3", normal: "p-5", roomy: "p-8" };
+var columns = {
+  balanced: "sm:grid-cols-2",
+  "wide-left": "sm:grid-cols-[2fr_1fr]",
+  "wide-right": "sm:grid-cols-[1fr_2fr]"
+};
+var spacerSizes = { small: "h-4", medium: "h-8", large: "h-16" };
+var linkStyles = {
+  text: "text-orange-700 underline underline-offset-4 dark:text-orange-400",
+  primary: "inline-flex rounded-lg bg-orange-600 px-4 py-2 text-white",
+  secondary: "inline-flex rounded-lg border border-orange-500 px-4 py-2 text-orange-700 dark:text-orange-400"
+};
+var richField = {
+  type: "richtext",
+  label: "Post content",
+  contentEditable: true,
+  options: { heading: { levels: BLOG_HEADING_LEVELS }, link: { openOnClick: false, defaultProtocol: "https" } }
+};
+var blogPuckConfig = {
+  categories: {
+    layout: { title: "Layout", components: ["Section", "Columns", "Divider", "Spacer"] },
+    text: { title: "Text", components: ["RichText", "Heading", "Paragraph", "Quote", "Callout"] },
+    media: { title: "Media", components: ["Image", "Gallery", "Video"] },
+    actions: { title: "Links and buttons", components: ["Link"] }
+  },
+  root: {
+    fields: Object.fromEntries(
+      Object.entries(BLOG_DETAILS_FIELDS).map(([key, { label, type }]) => [key, { label, type }])
+    ),
+    defaultProps: { ...EMPTY_BLOG_DETAILS, seo: EMPTY_PAGE_SEO },
+    render: ({ children, title, excerpt, author, category, tags, featuredImage, featuredImageAlt }) => {
+      const image = blogWebUrl(featuredImage);
+      const postTags = getBlogTags(tags);
+      return /* @__PURE__ */ jsxs("div", { className: "mx-auto w-full max-w-3xl break-words px-5 pb-16 pt-8 text-slate-900 sm:px-8 dark:text-slate-100", children: [
+        category && /* @__PURE__ */ jsx("p", { className: "mb-2 text-sm font-semibold text-orange-700 dark:text-orange-400", children: category }),
+        /* @__PURE__ */ jsx("h1", { className: "text-3xl font-extrabold tracking-tight sm:text-5xl", children: title }),
+        excerpt && /* @__PURE__ */ jsx("p", { className: "mt-4 text-lg leading-relaxed text-slate-600 dark:text-slate-300", children: excerpt }),
+        author && /* @__PURE__ */ jsxs("p", { className: "mt-3 text-sm font-medium text-slate-600 dark:text-slate-400", children: [
+          "By ",
+          author
+        ] }),
+        image && /* @__PURE__ */ jsx("img", { src: image, alt: featuredImageAlt || "", className: "mt-6 w-full rounded-xl" }),
+        /* @__PURE__ */ jsx("div", { className: "mt-8", children }),
+        postTags.length > 0 && /* @__PURE__ */ jsx("ul", { "aria-label": "Tags", className: "mt-8 flex flex-wrap gap-2", children: postTags.map((tag) => /* @__PURE__ */ jsx("li", { className: "rounded-full bg-slate-100 px-3 py-1 text-xs font-semibold text-slate-700 dark:bg-slate-800 dark:text-slate-200", children: tag }, tag)) })
+      ] });
+    }
+  },
+  components: {
+    RichText: {
+      label: "Rich text",
+      fields: { body: richField },
+      defaultProps: { body: "<p></p>" },
+      render: ({ body, puck }) => /* @__PURE__ */ jsx("div", { className: `blog-rich-text text-slate-700 dark:text-slate-200 ${puck.isEditing ? "min-h-12" : ""}`, children: body })
+    },
+    Section: {
+      fields: {
+        tone: selectField("Background", BLOG_BLOCK_OPTIONS.Section.tone),
+        spacing: selectField("Padding", BLOG_BLOCK_OPTIONS.Section.spacing),
+        body: { type: "slot" }
+      },
+      defaultProps: { tone: "plain", spacing: "normal", body: [] },
+      render: ({ tone, spacing, body: Body }) => /* @__PURE__ */ jsx("section", { className: `my-5 rounded-xl ${sectionTones[tone]} ${sectionSpacing[spacing]}`, children: /* @__PURE__ */ jsx(Body, { minEmptyHeight: 64 }) })
+    },
+    Columns: {
+      label: "Two columns",
+      fields: {
+        ratio: selectField("Column widths", BLOG_BLOCK_OPTIONS.Columns.ratio),
+        left: { type: "slot" },
+        right: { type: "slot" }
+      },
+      defaultProps: { ratio: "balanced", left: [], right: [] },
+      render: ({ ratio, left: Left, right: Right }) => /* @__PURE__ */ jsxs("div", { className: `my-5 grid min-w-0 gap-5 ${columns[ratio]}`, children: [
+        /* @__PURE__ */ jsx(Left, { className: "min-w-0", minEmptyHeight: 64 }),
+        /* @__PURE__ */ jsx(Right, { className: "min-w-0", minEmptyHeight: 64 })
+      ] })
+    },
+    Divider: {
+      render: () => /* @__PURE__ */ jsx("hr", { className: "my-6 border-slate-300 dark:border-slate-700" })
+    },
+    Spacer: {
+      fields: { size: selectField("Height", BLOG_BLOCK_OPTIONS.Spacer.size) },
+      defaultProps: { size: "medium" },
+      render: ({ size }) => /* @__PURE__ */ jsx("div", { "aria-hidden": "true", className: spacerSizes[size] })
+    },
+    Callout: {
+      fields: {
+        title: { type: "text", label: "Title" },
+        tone: selectField("Appearance", BLOG_BLOCK_OPTIONS.Callout.tone),
+        body: richField
+      },
+      defaultProps: { title: "Note", tone: "info", body: "<p></p>" },
+      render: ({ title, body, tone }) => /* @__PURE__ */ jsxs("aside", { className: `my-5 rounded-xl border p-5 ${tone === "highlight" ? "border-orange-200 bg-orange-50 dark:border-orange-800 dark:bg-orange-950/40" : "border-slate-200 bg-slate-50 dark:border-slate-700 dark:bg-slate-800"}`, children: [
+        title && /* @__PURE__ */ jsx("h2", { className: "text-lg font-bold", children: title }),
+        /* @__PURE__ */ jsx("div", { className: "blog-rich-text", children: body })
+      ] })
+    },
+    Gallery: {
+      label: "Image gallery",
+      fields: {
+        images: {
+          type: "array",
+          label: "Images",
+          max: 12,
+          defaultItemProps: { url: "", alt: "" },
+          getItemSummary: ({ alt }, index) => alt || `Image ${index + 1}`,
+          arrayFields: { url: { type: "text", label: "Image URL" }, alt: { type: "text", label: "Alt text" } }
+        }
+      },
+      defaultProps: { images: [] },
+      render: ({ images, puck }) => {
+        const ready = images.filter(({ url }) => blogWebUrl(url));
+        return /* @__PURE__ */ jsxs("div", { className: "my-5 grid grid-cols-2 gap-3 sm:grid-cols-3", children: [
+          ready.map(({ url, alt }, index) => /* @__PURE__ */ jsx("img", { src: blogWebUrl(url), alt, loading: "lazy", className: "aspect-square w-full rounded-lg object-cover" }, index)),
+          puck.isEditing && !ready.length && /* @__PURE__ */ jsx("p", { className: "col-span-full rounded-lg border border-dashed p-4 text-sm", children: "Add images in the gallery fields." })
+        ] });
+      }
+    },
+    Video: {
+      fields: {
+        url: { type: "text", label: "YouTube or Vimeo URL" },
+        title: { type: "text", label: "Video title" }
+      },
+      defaultProps: { url: "", title: "" },
+      render: ({ url, title, puck }) => {
+        const source = blogVideoEmbed(url);
+        if (puck.isEditing) {
+          return /* @__PURE__ */ jsx("div", { className: "my-5 rounded-lg border border-dashed p-4 text-sm", children: source ? title || "Video embed" : "Enter a YouTube or Vimeo video URL." });
+        }
+        return source && /* @__PURE__ */ jsx("iframe", { src: source, title: title || "Embedded video", loading: "lazy", referrerPolicy: "strict-origin-when-cross-origin", allowFullScreen: true, className: "my-5 aspect-video w-full rounded-xl border-0" });
+      }
+    },
+    Heading: {
+      fields: { text: { type: "text", label: "Heading" } },
+      defaultProps: { text: "Section heading" },
+      render: ({ text: text2 }) => /* @__PURE__ */ jsx("h2", { className: "mb-3 mt-8 text-2xl font-bold tracking-tight sm:text-3xl", children: text2 })
+    },
+    Paragraph: {
+      fields: { text: { type: "textarea", label: "Text" } },
+      defaultProps: { text: "Write your paragraph here." },
+      render: ({ text: text2 }) => /* @__PURE__ */ jsx("p", { className: "my-4 whitespace-pre-wrap text-base leading-8 text-slate-700 dark:text-slate-200", children: text2 })
+    },
+    Image: {
+      fields: {
+        url: { type: "text", label: "Image URL (https://...)" },
+        alt: { type: "text", label: "Alt text" },
+        caption: { type: "text", label: "Caption" }
+      },
+      defaultProps: { url: "", alt: "", caption: "" },
+      render: ({ url, alt, caption, puck }) => {
+        const source = blogWebUrl(url);
+        if (!source) {
+          return puck.isEditing ? /* @__PURE__ */ jsx("div", { className: "my-6 rounded-xl border border-dashed border-slate-300 p-6 text-sm text-slate-500", children: "Enter an image URL in the Image fields." }) : null;
+        }
+        return /* @__PURE__ */ jsxs("figure", { className: "my-6", children: [
+          /* @__PURE__ */ jsx("img", { src: source, alt, loading: "lazy", className: "w-full rounded-xl" }),
+          caption && /* @__PURE__ */ jsx("figcaption", { className: "mt-2 text-sm text-slate-500 dark:text-slate-400", children: caption })
+        ] });
+      }
+    },
+    Quote: {
+      fields: {
+        text: { type: "textarea", label: "Quote" },
+        attribution: { type: "text", label: "Attribution" }
+      },
+      defaultProps: { text: "Add a quote.", attribution: "" },
+      render: ({ text: text2, attribution }) => /* @__PURE__ */ jsxs("blockquote", { className: "my-6 border-l-4 border-orange-500 pl-5", children: [
+        /* @__PURE__ */ jsx("p", { className: "whitespace-pre-wrap text-lg italic leading-relaxed", children: text2 }),
+        attribution && /* @__PURE__ */ jsx("footer", { className: "mt-2 text-sm text-slate-500 dark:text-slate-400", children: attribution })
+      ] })
+    },
+    Link: {
+      fields: {
+        label: { type: "text", label: "Link text" },
+        url: { type: "text", label: "Link URL (https://...)" },
+        style: selectField("Appearance", BLOG_BLOCK_OPTIONS.Link.style)
+      },
+      defaultProps: { label: "Learn more", url: "", style: "text" },
+      render: ({ label, url, style = "text", puck }) => {
+        const href = blogWebUrl(url);
+        if (!href && !puck.isEditing) return null;
+        return /* @__PURE__ */ jsx("div", { className: "my-4", children: /* @__PURE__ */ jsx("a", { href: puck.isEditing ? void 0 : href, className: `font-semibold ${linkStyles[style]}`, children: label }) });
+      }
+    }
+  }
+};
+
+// src/components/pages/sitePagePuckConfig.jsx
+import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+function sitePagePuckConfig(id, preview = false) {
+  return {
+    ...blogPuckConfig,
+    root: {
+      fields: Object.fromEntries(Object.entries(PAGE_CONTENT_FIELDS[id]).map(([key, { label, type }]) => [key, { label, type }])),
+      defaultProps: defaultPageContent(id).root.props,
+      render: ({ children, title, accent, description }) => /* @__PURE__ */ jsxs2("div", { className: "mx-auto max-w-6xl px-5 py-6 sm:px-8", children: [
+        preview && /* @__PURE__ */ jsxs2("header", { className: "mb-6 space-y-3", children: [
+          /* @__PURE__ */ jsxs2("h1", { className: "text-3xl font-extrabold", children: [
+            title,
+            accent && /* @__PURE__ */ jsx2("span", { className: "block text-orange-600", children: accent })
+          ] }),
+          description && /* @__PURE__ */ jsx2("p", { className: "text-slate-600 dark:text-slate-300", children: description })
+        ] }),
+        children
+      ] })
+    }
+  };
+}
+
+// src/components/pages/PublicPageBlocks.jsx
+import { jsx as jsx3 } from "react/jsx-runtime";
+var configs = { home: sitePagePuckConfig("home"), blog: sitePagePuckConfig("blog") };
+function PublicPageBlocks({ id, data }) {
+  return data?.content?.length ? /* @__PURE__ */ jsx3(Render, { config: configs[id], data }) : null;
+}
+
 // src/components/pages/LandingPageView.jsx
-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+import { Fragment, jsx as jsx4, jsxs as jsxs3 } from "react/jsx-runtime";
 function LandingPageView({
   user,
   isDark = true,
@@ -5112,8 +5515,10 @@ function LandingPageView({
   onAuth,
   onUpgrade,
   onProfile,
-  onSignOut
+  onSignOut,
+  layout
 }) {
+  const copy = layout?.root.props;
   const [openFaq, setOpenFaq] = useState(0);
   const [previewLeads, setPreviewLeads] = useState([]);
   const [previewLoading, setPreviewLoading] = useState(true);
@@ -5191,30 +5596,30 @@ function LandingPageView({
       a: "Yes. All user accounts, passwords (salted and hashed with bcrypt), personal settings, and custom lists reside strictly in dedicated encrypted storage with complete account-level isolation."
     }
   ];
-  return /* @__PURE__ */ jsxs("div", { className: `min-h-screen w-full max-w-full overflow-x-hidden ${isDark ? "bg-slate-950 text-slate-100" : "bg-slate-50 text-slate-900"} flex flex-col selection:bg-orange-600 selection:text-white font-sans antialiased relative transition-colors duration-300`, children: [
-    /* @__PURE__ */ jsx("div", { className: "absolute inset-x-0 top-0 h-[480px] overflow-hidden pointer-events-none -z-10", children: /* @__PURE__ */ jsx("div", { className: `absolute top-0 left-1/2 -translate-x-1/2 w-[600px] sm:w-[1000px] h-[350px] sm:h-[450px] ${isDark ? "bg-gradient-to-tr from-orange-600/20 via-amber-500/15 to-transparent blur-[80px] sm:blur-[120px]" : "bg-gradient-to-tr from-orange-400/20 via-amber-300/15 to-transparent blur-[70px] sm:blur-[100px]"}` }) }),
-    /* @__PURE__ */ jsxs("div", { className: "bg-gradient-to-r from-orange-600 via-orange-500 to-amber-600 text-white text-xs py-2 px-3 sm:px-4 text-center font-medium flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 shadow-sm w-full", children: [
-      /* @__PURE__ */ jsx(Sparkles, { className: "w-3.5 h-3.5 animate-pulse shrink-0" }),
-      user ? /* @__PURE__ */ jsxs(Fragment, { children: [
-        user.isDeactivated ? /* @__PURE__ */ jsxs("span", { className: "text-amber-200 font-medium text-[11px] sm:text-xs", children: [
+  return /* @__PURE__ */ jsxs3("div", { className: `min-h-screen w-full max-w-full overflow-x-hidden ${isDark ? "bg-slate-950 text-slate-100" : "bg-slate-50 text-slate-900"} flex flex-col selection:bg-orange-600 selection:text-white font-sans antialiased relative transition-colors duration-300`, children: [
+    /* @__PURE__ */ jsx4("div", { className: "absolute inset-x-0 top-0 h-[480px] overflow-hidden pointer-events-none -z-10", children: /* @__PURE__ */ jsx4("div", { className: `absolute top-0 left-1/2 -translate-x-1/2 w-[600px] sm:w-[1000px] h-[350px] sm:h-[450px] ${isDark ? "bg-gradient-to-tr from-orange-600/20 via-amber-500/15 to-transparent blur-[80px] sm:blur-[120px]" : "bg-gradient-to-tr from-orange-400/20 via-amber-300/15 to-transparent blur-[70px] sm:blur-[100px]"}` }) }),
+    /* @__PURE__ */ jsxs3("div", { className: "bg-gradient-to-r from-orange-600 via-orange-500 to-amber-600 text-white text-xs py-2 px-3 sm:px-4 text-center font-medium flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 shadow-sm w-full", children: [
+      /* @__PURE__ */ jsx4(Sparkles, { className: "w-3.5 h-3.5 animate-pulse shrink-0" }),
+      user ? /* @__PURE__ */ jsxs3(Fragment, { children: [
+        user.isDeactivated ? /* @__PURE__ */ jsxs3("span", { className: "text-amber-200 font-medium text-[11px] sm:text-xs", children: [
           "Workspace access suspended. ",
           user.deactivationReason ? `(${user.deactivationReason})` : ""
-        ] }) : /* @__PURE__ */ jsxs("span", { className: "text-[11px] sm:text-xs", children: [
-          /* @__PURE__ */ jsxs("span", { className: "hidden sm:inline", children: [
+        ] }) : /* @__PURE__ */ jsxs3("span", { className: "text-[11px] sm:text-xs", children: [
+          /* @__PURE__ */ jsxs3("span", { className: "hidden sm:inline", children: [
             "Signed in as ",
-            /* @__PURE__ */ jsx("strong", { children: user.name }),
+            /* @__PURE__ */ jsx4("strong", { children: user.name }),
             " (",
             user.plan || "Free Starter",
             " \xB7 ",
             user.planId === "unlimited" ? "Unlimited Credits" : `${user.creditsRemaining ?? 100} credits available today`,
             ")"
           ] }),
-          /* @__PURE__ */ jsxs("span", { className: "sm:hidden", children: [
+          /* @__PURE__ */ jsxs3("span", { className: "sm:hidden", children: [
             "Signed in as ",
-            /* @__PURE__ */ jsx("strong", { children: user.name })
+            /* @__PURE__ */ jsx4("strong", { children: user.name })
           ] })
         ] }),
-        onReturnDashboard && /* @__PURE__ */ jsx(
+        onReturnDashboard && /* @__PURE__ */ jsx4(
           "button",
           {
             type: "button",
@@ -5223,13 +5628,13 @@ function LandingPageView({
             children: user.isDeactivated ? "View Status \u2192" : "Dashboard \u2192"
           }
         )
-      ] }) : /* @__PURE__ */ jsxs("div", { className: "text-[11px] sm:text-xs flex flex-wrap items-center justify-center gap-1", children: [
-        /* @__PURE__ */ jsxs("span", { children: [
+      ] }) : /* @__PURE__ */ jsxs3("div", { className: "text-[11px] sm:text-xs flex flex-wrap items-center justify-center gap-1", children: [
+        /* @__PURE__ */ jsxs3("span", { children: [
           "Launch Offer: Get ",
-          /* @__PURE__ */ jsx("strong", { children: "100 Free Credits/Day" }),
+          /* @__PURE__ */ jsx4("strong", { children: "100 Free Credits/Day" }),
           " automatically."
         ] }),
-        /* @__PURE__ */ jsx(
+        /* @__PURE__ */ jsx4(
           "button",
           {
             type: "button",
@@ -5240,41 +5645,41 @@ function LandingPageView({
         )
       ] })
     ] }),
-    /* @__PURE__ */ jsx("header", { className: `sticky top-0 z-40 ${isDark ? "bg-slate-900/90 border-slate-800/80 text-white" : "bg-white/95 border-slate-200 text-slate-900 shadow-xs"} backdrop-blur-xl border-b transition-colors duration-300 w-full`, children: /* @__PURE__ */ jsxs("div", { className: "max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6", children: [
-      /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-4 sm:gap-8 min-w-0", children: [
-        /* @__PURE__ */ jsxs("a", { href: "#", className: `flex items-center gap-2 text-lg sm:text-xl font-bold tracking-tight ${isDark ? "text-white" : "text-slate-900"} font-display shrink-0`, children: [
-          /* @__PURE__ */ jsx("span", { className: "w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-orange-500 shadow-sm shadow-orange-500/50" }),
-          /* @__PURE__ */ jsxs("span", { children: [
-            /* @__PURE__ */ jsx("span", { className: "text-orange-500", children: "Leads" }),
+    /* @__PURE__ */ jsx4("header", { className: `sticky top-0 z-40 ${isDark ? "bg-slate-900/90 border-slate-800/80 text-white" : "bg-white/95 border-slate-200 text-slate-900 shadow-xs"} backdrop-blur-xl border-b transition-colors duration-300 w-full`, children: /* @__PURE__ */ jsxs3("div", { className: "max-w-7xl mx-auto px-3 sm:px-6 h-14 sm:h-16 flex items-center justify-between gap-2 sm:gap-6", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-4 sm:gap-8 min-w-0", children: [
+        /* @__PURE__ */ jsxs3("a", { href: "#", className: `flex items-center gap-2 text-lg sm:text-xl font-bold tracking-tight ${isDark ? "text-white" : "text-slate-900"} font-display shrink-0`, children: [
+          /* @__PURE__ */ jsx4("span", { className: "w-2.5 h-2.5 sm:w-3 sm:h-3 rounded-full bg-orange-500 shadow-sm shadow-orange-500/50" }),
+          /* @__PURE__ */ jsxs3("span", { children: [
+            /* @__PURE__ */ jsx4("span", { className: "text-orange-500", children: "Leads" }),
             "Arrow"
           ] })
         ] }),
-        /* @__PURE__ */ jsxs("nav", { className: `hidden md:flex items-center gap-6 text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-600"}`, children: [
-          /* @__PURE__ */ jsx("a", { href: "#features", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "Features" }),
-          /* @__PURE__ */ jsx("a", { href: "#preview", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "10M+ Database" }),
-          /* @__PURE__ */ jsx("a", { href: "#pricing", className: "hover:text-orange-500 transition-colors text-orange-500 font-bold", children: "Pricing & Daily Plans" }),
-          /* @__PURE__ */ jsxs("a", { href: "#mobile-app", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors inline-flex items-center gap-1`, children: [
-            /* @__PURE__ */ jsx(Smartphone, { className: "w-3.5 h-3.5 text-emerald-500" }),
-            /* @__PURE__ */ jsx("span", { children: "Android App" })
+        /* @__PURE__ */ jsxs3("nav", { className: `hidden md:flex items-center gap-6 text-xs font-semibold ${isDark ? "text-slate-300" : "text-slate-600"}`, children: [
+          /* @__PURE__ */ jsx4("a", { href: "#features", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "Features" }),
+          /* @__PURE__ */ jsx4("a", { href: "#preview", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "10M+ Database" }),
+          /* @__PURE__ */ jsx4("a", { href: "#pricing", className: "hover:text-orange-500 transition-colors text-orange-500 font-bold", children: "Pricing & Daily Plans" }),
+          /* @__PURE__ */ jsxs3("a", { href: "#mobile-app", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors inline-flex items-center gap-1`, children: [
+            /* @__PURE__ */ jsx4(Smartphone, { className: "w-3.5 h-3.5 text-emerald-500" }),
+            /* @__PURE__ */ jsx4("span", { children: "Android App" })
           ] }),
-          /* @__PURE__ */ jsx("a", { href: "#faq", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "FAQ" }),
-          /* @__PURE__ */ jsx("a", { href: "/blog", className: "hover:text-orange-500 transition-colors", children: "Blog" })
+          /* @__PURE__ */ jsx4("a", { href: "#faq", className: `hover:${isDark ? "text-white" : "text-slate-900"} transition-colors`, children: "FAQ" }),
+          /* @__PURE__ */ jsx4("a", { href: "/blog", className: "hover:text-orange-500 transition-colors", children: "Blog" })
         ] })
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-1.5 sm:gap-2.5 shrink-0", children: [
-        /* @__PURE__ */ jsx(
+      /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-1.5 sm:gap-2.5 shrink-0", children: [
+        /* @__PURE__ */ jsx4(
           "button",
           {
             type: "button",
             onClick: toggleTheme,
             title: isDark ? "Switch to Light Mode" : "Switch to Dark Mode",
             className: `p-1.5 sm:p-2 rounded-xl border transition-all cursor-pointer flex items-center justify-center shrink-0 ${isDark ? "bg-slate-800/80 border-slate-700 text-amber-400 hover:bg-slate-800 hover:text-amber-300 shadow-inner" : "bg-slate-100 border-slate-300 text-slate-700 hover:bg-slate-200 hover:text-slate-900 shadow-xs"}`,
-            children: isDark ? /* @__PURE__ */ jsx(Sun, { className: "w-3.5 h-3.5 sm:w-4 sm:h-4" }) : /* @__PURE__ */ jsx(Moon, { className: "w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700" })
+            children: isDark ? /* @__PURE__ */ jsx4(Sun, { className: "w-3.5 h-3.5 sm:w-4 sm:h-4" }) : /* @__PURE__ */ jsx4(Moon, { className: "w-3.5 h-3.5 sm:w-4 sm:h-4 text-slate-700" })
           }
         ),
-        user ? /* @__PURE__ */ jsxs(Fragment, { children: [
-          /* @__PURE__ */ jsxs("div", { className: "relative group shrink-0", ref: profileDropdownRef, children: [
-            /* @__PURE__ */ jsxs(
+        user ? /* @__PURE__ */ jsxs3(Fragment, { children: [
+          /* @__PURE__ */ jsxs3("div", { className: "relative group shrink-0", ref: profileDropdownRef, children: [
+            /* @__PURE__ */ jsxs3(
               "button",
               {
                 type: "button",
@@ -5282,7 +5687,7 @@ function LandingPageView({
                 title: `Profile: ${user.name || user.email} (${userPlanName})`,
                 className: `flex items-center gap-1.5 px-2 sm:px-2.5 py-1 sm:py-1.5 text-xs font-semibold rounded-lg border transition-colors cursor-pointer shrink-0 ${isDark ? "text-slate-200 bg-slate-800/90 border-slate-700 hover:border-slate-600 hover:bg-slate-800" : "text-slate-700 bg-white border-slate-200 hover:bg-slate-50"}`,
                 children: [
-                  (user.photoUrl || user.photoURL || user.photo_url) && !avatarError ? /* @__PURE__ */ jsx(
+                  (user.photoUrl || user.photoURL || user.photo_url) && !avatarError ? /* @__PURE__ */ jsx4(
                     "img",
                     {
                       src: user.photoUrl || user.photoURL || user.photo_url,
@@ -5290,35 +5695,35 @@ function LandingPageView({
                       onError: () => setAvatarError(true),
                       className: "w-5 h-5 rounded-full object-cover border border-slate-600 shrink-0"
                     }
-                  ) : /* @__PURE__ */ jsx("div", { className: "w-5 h-5 rounded-full bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-400 flex items-center justify-center font-bold text-[10px] shrink-0", children: (user.name || user.email || "U").charAt(0).toUpperCase() }),
-                  /* @__PURE__ */ jsx("span", { className: "hidden sm:inline max-w-[90px] truncate", children: userFirstName }),
-                  /* @__PURE__ */ jsx(UserIcon, { className: "w-3.5 h-3.5 text-slate-400" })
+                  ) : /* @__PURE__ */ jsx4("div", { className: "w-5 h-5 rounded-full bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-400 flex items-center justify-center font-bold text-[10px] shrink-0", children: (user.name || user.email || "U").charAt(0).toUpperCase() }),
+                  /* @__PURE__ */ jsx4("span", { className: "hidden sm:inline max-w-[90px] truncate", children: userFirstName }),
+                  /* @__PURE__ */ jsx4(UserIcon, { className: "w-3.5 h-3.5 text-slate-400" })
                 ]
               }
             ),
-            /* @__PURE__ */ jsx(
+            /* @__PURE__ */ jsx4(
               "div",
               {
                 className: `absolute right-0 top-full pt-1.5 transition-all duration-150 z-50 ${isProfileDropdownOpen ? "opacity-100 visible pointer-events-auto" : "opacity-0 invisible pointer-events-none group-hover:opacity-100 group-hover:visible group-hover:pointer-events-auto"}`,
-                children: /* @__PURE__ */ jsxs("div", { className: "w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl p-2.5 space-y-2 text-slate-900 dark:text-slate-100 text-left", children: [
-                  /* @__PURE__ */ jsxs("div", { className: "px-2 py-1.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-100 dark:border-slate-800 space-y-1", children: [
-                    /* @__PURE__ */ jsx("div", { className: "text-[11px] font-bold text-slate-900 dark:text-white truncate", children: user.name || "User" }),
-                    /* @__PURE__ */ jsx("div", { className: "text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate", children: user.email }),
-                    /* @__PURE__ */ jsxs("div", { className: "pt-1 flex items-center justify-between border-t border-slate-200/60 dark:border-slate-700/60 mt-1", children: [
-                      /* @__PURE__ */ jsx("span", { className: "text-[10px] text-slate-500 dark:text-slate-400 font-medium", children: "Active Plan:" }),
-                      /* @__PURE__ */ jsx("span", { className: "px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300", children: userPlanName })
+                children: /* @__PURE__ */ jsxs3("div", { className: "w-56 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl shadow-xl p-2.5 space-y-2 text-slate-900 dark:text-slate-100 text-left", children: [
+                  /* @__PURE__ */ jsxs3("div", { className: "px-2 py-1.5 bg-slate-50 dark:bg-slate-800/60 rounded-lg border border-slate-100 dark:border-slate-800 space-y-1", children: [
+                    /* @__PURE__ */ jsx4("div", { className: "text-[11px] font-bold text-slate-900 dark:text-white truncate", children: user.name || "User" }),
+                    /* @__PURE__ */ jsx4("div", { className: "text-[10px] text-slate-500 dark:text-slate-400 font-mono truncate", children: user.email }),
+                    /* @__PURE__ */ jsxs3("div", { className: "pt-1 flex items-center justify-between border-t border-slate-200/60 dark:border-slate-700/60 mt-1", children: [
+                      /* @__PURE__ */ jsx4("span", { className: "text-[10px] text-slate-500 dark:text-slate-400 font-medium", children: "Active Plan:" }),
+                      /* @__PURE__ */ jsx4("span", { className: "px-1.5 py-0.5 rounded text-[10px] font-bold bg-orange-100 dark:bg-orange-950 text-orange-700 dark:text-orange-300", children: userPlanName })
                     ] }),
-                    !isUnlimited && /* @__PURE__ */ jsxs("div", { className: "text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between", children: [
-                      /* @__PURE__ */ jsx("span", { children: "Credits:" }),
-                      /* @__PURE__ */ jsxs("span", { className: "font-mono font-semibold text-slate-700 dark:text-slate-300", children: [
+                    !isUnlimited && /* @__PURE__ */ jsxs3("div", { className: "text-[10px] text-slate-500 dark:text-slate-400 flex items-center justify-between", children: [
+                      /* @__PURE__ */ jsx4("span", { children: "Credits:" }),
+                      /* @__PURE__ */ jsxs3("span", { className: "font-mono font-semibold text-slate-700 dark:text-slate-300", children: [
                         user.creditsRemaining ?? 100,
                         " / ",
                         user.dailyCreditsLimit || 100
                       ] })
                     ] })
                   ] }),
-                  /* @__PURE__ */ jsxs("div", { className: "space-y-0.5", children: [
-                    /* @__PURE__ */ jsxs(
+                  /* @__PURE__ */ jsxs3("div", { className: "space-y-0.5", children: [
+                    /* @__PURE__ */ jsxs3(
                       "button",
                       {
                         type: "button",
@@ -5328,12 +5733,12 @@ function LandingPageView({
                         },
                         className: "w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 rounded-lg transition-colors cursor-pointer text-left",
                         children: [
-                          /* @__PURE__ */ jsx(UserIcon, { className: "w-3.5 h-3.5 text-slate-400" }),
-                          /* @__PURE__ */ jsx("span", { children: "Account Profile" })
+                          /* @__PURE__ */ jsx4(UserIcon, { className: "w-3.5 h-3.5 text-slate-400" }),
+                          /* @__PURE__ */ jsx4("span", { children: "Account Profile" })
                         ]
                       }
                     ),
-                    /* @__PURE__ */ jsxs(
+                    /* @__PURE__ */ jsxs3(
                       "button",
                       {
                         type: "button",
@@ -5343,8 +5748,8 @@ function LandingPageView({
                         },
                         className: "w-full flex items-center gap-2 px-2.5 py-1.5 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 rounded-lg transition-colors cursor-pointer text-left",
                         children: [
-                          /* @__PURE__ */ jsx(LogOut, { className: "w-3.5 h-3.5" }),
-                          /* @__PURE__ */ jsx("span", { children: "Sign Out" })
+                          /* @__PURE__ */ jsx4(LogOut, { className: "w-3.5 h-3.5" }),
+                          /* @__PURE__ */ jsx4("span", { children: "Sign Out" })
                         ]
                       }
                     )
@@ -5353,20 +5758,20 @@ function LandingPageView({
               }
             )
           ] }),
-          /* @__PURE__ */ jsxs(
+          /* @__PURE__ */ jsxs3(
             "button",
             {
               type: "button",
               onClick: onReturnDashboard,
               className: "px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-bold text-white bg-orange-600 hover:bg-orange-500 rounded-lg shadow-sm shadow-orange-600/30 transition-all cursor-pointer flex items-center gap-1.5 shrink-0",
               children: [
-                /* @__PURE__ */ jsx(LayoutDashboard, { className: "w-3.5 h-3.5" }),
-                /* @__PURE__ */ jsx("span", { children: user.isDeactivated ? "Status" : "Dashboard" })
+                /* @__PURE__ */ jsx4(LayoutDashboard, { className: "w-3.5 h-3.5" }),
+                /* @__PURE__ */ jsx4("span", { children: user.isDeactivated ? "Status" : "Dashboard" })
               ]
             }
           )
-        ] }) : /* @__PURE__ */ jsxs(Fragment, { children: [
-          /* @__PURE__ */ jsx(
+        ] }) : /* @__PURE__ */ jsxs3(Fragment, { children: [
+          /* @__PURE__ */ jsx4(
             "button",
             {
               type: "button",
@@ -5375,66 +5780,67 @@ function LandingPageView({
               children: "Sign In"
             }
           ),
-          /* @__PURE__ */ jsxs(
+          /* @__PURE__ */ jsxs3(
             "button",
             {
               type: "button",
               onClick: () => handleOpenAuth("free"),
               className: "px-2.5 sm:px-4 py-1.5 sm:py-2 text-xs font-bold text-white bg-orange-600 hover:bg-orange-500 rounded-lg shadow-md shadow-orange-600/30 transition-all cursor-pointer flex items-center gap-1 sm:gap-1.5 shrink-0 whitespace-nowrap",
               children: [
-                /* @__PURE__ */ jsx(Zap, { className: "w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current shrink-0" }),
-                /* @__PURE__ */ jsx("span", { className: "hidden sm:inline", children: "Start Free (100 Credits/Day)" }),
-                /* @__PURE__ */ jsx("span", { className: "sm:hidden", children: "Start Free" })
+                /* @__PURE__ */ jsx4(Zap, { className: "w-3 h-3 sm:w-3.5 sm:h-3.5 fill-current shrink-0" }),
+                /* @__PURE__ */ jsx4("span", { className: "hidden sm:inline", children: "Start Free (100 Credits/Day)" }),
+                /* @__PURE__ */ jsx4("span", { className: "sm:hidden", children: "Start Free" })
               ]
             }
           )
         ] })
       ] })
     ] }) }),
-    /* @__PURE__ */ jsxs("section", { className: "relative pt-12 sm:pt-20 pb-12 sm:pb-20 px-3 sm:px-6 overflow-hidden w-full", children: [
-      /* @__PURE__ */ jsxs("div", { className: "max-w-5xl mx-auto text-center space-y-5 sm:space-y-6", children: [
-        /* @__PURE__ */ jsxs("div", { className: `inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold shadow-inner max-w-full ${isDark ? "bg-slate-900 border border-orange-500/30 text-orange-300" : "bg-orange-100/90 border border-orange-200 text-orange-900"}`, children: [
-          /* @__PURE__ */ jsx("span", { className: "w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" }),
-          /* @__PURE__ */ jsx("span", { className: "hidden sm:inline", children: "10,363,428 Verified Global Decision Makers Ready to Outreach" }),
-          /* @__PURE__ */ jsx("span", { className: "sm:hidden", children: "10.3M+ Verified Decision Makers Ready" })
+    /* @__PURE__ */ jsxs3("section", { className: "relative pt-12 sm:pt-20 pb-12 sm:pb-20 px-3 sm:px-6 overflow-hidden w-full", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "max-w-5xl mx-auto text-center space-y-5 sm:space-y-6", children: [
+        /* @__PURE__ */ jsxs3("div", { className: `inline-flex items-center gap-2 px-3 sm:px-4 py-1.5 rounded-full text-[11px] sm:text-xs font-semibold shadow-inner max-w-full ${isDark ? "bg-slate-900 border border-orange-500/30 text-orange-300" : "bg-orange-100/90 border border-orange-200 text-orange-900"}`, children: [
+          /* @__PURE__ */ jsx4("span", { className: "w-2 h-2 rounded-full bg-orange-500 animate-pulse shrink-0" }),
+          /* @__PURE__ */ jsx4("span", { className: "hidden sm:inline", children: "10,363,428 Verified Global Decision Makers Ready to Outreach" }),
+          /* @__PURE__ */ jsx4("span", { className: "sm:hidden", children: "10.3M+ Verified Decision Makers Ready" })
         ] }),
-        /* @__PURE__ */ jsxs("h1", { className: `text-3xl sm:text-5xl md:text-6xl font-black font-display tracking-tight leading-[1.15] break-words ${isDark ? "text-white" : "text-slate-900"}`, children: [
-          "The High-Velocity B2B Intelligence Engine ",
-          /* @__PURE__ */ jsx("br", { className: "hidden sm:inline" }),
-          /* @__PURE__ */ jsx("span", { className: "bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 bg-clip-text text-transparent", children: "Built for Modern Outbound Teams" })
+        /* @__PURE__ */ jsxs3("h1", { className: `text-3xl sm:text-5xl md:text-6xl font-black font-display tracking-tight leading-[1.15] break-words ${isDark ? "text-white" : "text-slate-900"}`, children: [
+          copy?.title ?? PAGE_CONTENT_FIELDS.home.title.defaultValue,
+          " ",
+          /* @__PURE__ */ jsx4("br", { className: "hidden sm:inline" }),
+          /* @__PURE__ */ jsx4("span", { className: "bg-gradient-to-r from-orange-500 via-amber-400 to-orange-600 bg-clip-text text-transparent", children: copy?.accent ?? PAGE_CONTENT_FIELDS.home.accent.defaultValue })
         ] }),
-        /* @__PURE__ */ jsxs("p", { className: `max-w-2xl mx-auto text-sm sm:text-lg leading-relaxed font-normal px-2 ${isDark ? "text-slate-300" : "text-slate-600"}`, children: [
+        /* @__PURE__ */ jsx4("p", { className: `max-w-2xl mx-auto text-sm sm:text-lg leading-relaxed font-normal px-2 ${isDark ? "text-slate-300" : "text-slate-600"}`, children: copy && copy.description !== PAGE_CONTENT_FIELDS.home.description.defaultValue ? copy.description : /* @__PURE__ */ jsxs3(Fragment, { children: [
           "Filter 10M+ decision makers by intent signals, funding stages, technographics, and verified emails. Get ",
-          /* @__PURE__ */ jsx("strong", { children: "100 free credits refreshed every single day" }),
+          /* @__PURE__ */ jsx4("strong", { children: "100 free credits refreshed every single day" }),
           " automatically."
-        ] }),
-        /* @__PURE__ */ jsxs("div", { className: "flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2", children: [
-          /* @__PURE__ */ jsxs(
+        ] }) }),
+        /* @__PURE__ */ jsxs3("div", { className: "flex flex-col sm:flex-row flex-wrap items-center justify-center gap-3 pt-2", children: [
+          /* @__PURE__ */ jsxs3(
             "button",
             {
               type: "button",
               onClick: () => handleOpenAuth("free"),
               className: "w-full sm:w-auto px-6 sm:px-8 py-3.5 sm:py-4 text-xs sm:text-sm font-bold text-white bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 rounded-xl shadow-lg shadow-orange-600/30 transition-all flex items-center justify-center gap-2 cursor-pointer transform hover:-translate-y-0.5",
               children: [
-                /* @__PURE__ */ jsx("span", { children: user ? "Open Workspace Dashboard" : "Claim 100 Free Daily Credits" }),
-                /* @__PURE__ */ jsx(ArrowRight, { className: "w-4 h-4" })
+                /* @__PURE__ */ jsx4("span", { children: user ? "Open Workspace Dashboard" : "Claim 100 Free Daily Credits" }),
+                /* @__PURE__ */ jsx4(ArrowRight, { className: "w-4 h-4" })
               ]
             }
           ),
-          /* @__PURE__ */ jsxs(
+          /* @__PURE__ */ jsxs3(
             "a",
             {
               href: "/downloads/LeadsArrow.apk?v=1.0.5",
               download: "LeadsArrow.apk",
               className: `w-full sm:w-auto px-6 sm:px-7 py-3.5 sm:py-4 text-xs sm:text-sm font-bold rounded-xl transition-all text-center border flex items-center justify-center gap-2 ${isDark ? "text-emerald-300 hover:text-white bg-emerald-950/60 hover:bg-emerald-900/70 border-emerald-500/40" : "text-emerald-800 hover:text-emerald-950 bg-emerald-50 hover:bg-emerald-100 border-emerald-300 shadow-xs"}`,
               children: [
-                /* @__PURE__ */ jsx(Smartphone, { className: "w-4 h-4 shrink-0" }),
-                /* @__PURE__ */ jsx("span", { children: "Download Android APK" }),
-                /* @__PURE__ */ jsx("span", { className: `text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${isDark ? "bg-emerald-900/80 text-emerald-200" : "bg-emerald-200/80 text-emerald-900"}`, children: "10.5 MB" })
+                /* @__PURE__ */ jsx4(Smartphone, { className: "w-4 h-4 shrink-0" }),
+                /* @__PURE__ */ jsx4("span", { children: "Download Android APK" }),
+                /* @__PURE__ */ jsx4("span", { className: `text-[10px] font-semibold px-1.5 py-0.5 rounded-md ${isDark ? "bg-emerald-900/80 text-emerald-200" : "bg-emerald-200/80 text-emerald-900"}`, children: "10.5 MB" })
               ]
             }
           ),
-          /* @__PURE__ */ jsx(
+          /* @__PURE__ */ jsx4(
             "a",
             {
               href: "#preview",
@@ -5443,58 +5849,58 @@ function LandingPageView({
             }
           )
         ] }),
-        /* @__PURE__ */ jsxs("div", { className: `pt-6 sm:pt-8 flex flex-wrap items-center justify-center gap-4 sm:gap-10 text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
-          /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2", children: [
-            /* @__PURE__ */ jsx(BadgeCheck, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
-            /* @__PURE__ */ jsx("span", { children: "99.4% Verified Deliverability" })
+        /* @__PURE__ */ jsxs3("div", { className: `pt-6 sm:pt-8 flex flex-wrap items-center justify-center gap-4 sm:gap-10 text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
+          /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2", children: [
+            /* @__PURE__ */ jsx4(BadgeCheck, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
+            /* @__PURE__ */ jsx4("span", { children: "99.4% Verified Deliverability" })
           ] }),
-          /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2", children: [
-            /* @__PURE__ */ jsx(Database, { className: "w-4 h-4 text-orange-500 shrink-0" }),
-            /* @__PURE__ */ jsx("span", { children: "10.3M+ Multi-Cluster Indexed Records" })
+          /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2", children: [
+            /* @__PURE__ */ jsx4(Database, { className: "w-4 h-4 text-orange-500 shrink-0" }),
+            /* @__PURE__ */ jsx4("span", { children: "10.3M+ Multi-Cluster Indexed Records" })
           ] }),
-          /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2", children: [
-            /* @__PURE__ */ jsx(Zap, { className: "w-4 h-4 text-amber-500 shrink-0" }),
-            /* @__PURE__ */ jsx("span", { children: "Daily Auto-Replenished Credits" })
+          /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2", children: [
+            /* @__PURE__ */ jsx4(Zap, { className: "w-4 h-4 text-amber-500 shrink-0" }),
+            /* @__PURE__ */ jsx4("span", { children: "Daily Auto-Replenished Credits" })
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsx("div", { id: "preview", className: "max-w-6xl mx-auto mt-10 sm:mt-16 px-0 sm:px-2 w-full", children: /* @__PURE__ */ jsxs("div", { className: `relative rounded-2xl border shadow-2xl overflow-hidden w-full ${isDark ? "border-slate-800 bg-slate-900/90" : "border-slate-200 bg-white"}`, children: [
-        /* @__PURE__ */ jsxs("div", { className: "bg-slate-950 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800", children: [
-          /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2 min-w-0", children: [
-            /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-1.5 shrink-0", children: [
-              /* @__PURE__ */ jsx("span", { className: "w-2.5 h-2.5 rounded-full bg-rose-500/80" }),
-              /* @__PURE__ */ jsx("span", { className: "w-2.5 h-2.5 rounded-full bg-amber-500/80" }),
-              /* @__PURE__ */ jsx("span", { className: "w-2.5 h-2.5 rounded-full bg-emerald-500/80" })
+      /* @__PURE__ */ jsx4("div", { id: "preview", className: "max-w-6xl mx-auto mt-10 sm:mt-16 px-0 sm:px-2 w-full", children: /* @__PURE__ */ jsxs3("div", { className: `relative rounded-2xl border shadow-2xl overflow-hidden w-full ${isDark ? "border-slate-800 bg-slate-900/90" : "border-slate-200 bg-white"}`, children: [
+        /* @__PURE__ */ jsxs3("div", { className: "bg-slate-950 px-3 sm:px-4 py-2.5 sm:py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 border-b border-slate-800", children: [
+          /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2 min-w-0", children: [
+            /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-1.5 shrink-0", children: [
+              /* @__PURE__ */ jsx4("span", { className: "w-2.5 h-2.5 rounded-full bg-rose-500/80" }),
+              /* @__PURE__ */ jsx4("span", { className: "w-2.5 h-2.5 rounded-full bg-amber-500/80" }),
+              /* @__PURE__ */ jsx4("span", { className: "w-2.5 h-2.5 rounded-full bg-emerald-500/80" })
             ] }),
-            /* @__PURE__ */ jsx("span", { className: "text-[11px] sm:text-xs text-slate-400 font-mono truncate", children: "leadsarrow.io/workspace \u2014 Live Cluster Intelligence" })
+            /* @__PURE__ */ jsx4("span", { className: "text-[11px] sm:text-xs text-slate-400 font-mono truncate", children: "leadsarrow.io/workspace \u2014 Live Cluster Intelligence" })
           ] }),
-          /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-1.5 text-[10px] sm:text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/60 px-2.5 sm:px-3 py-1 rounded-full shrink-0 self-start sm:self-auto", children: [
-            /* @__PURE__ */ jsx("span", { className: "w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" }),
-            /* @__PURE__ */ jsx("span", { className: "hidden sm:inline", children: "Cluster Online: 10,363,428 Records" }),
-            /* @__PURE__ */ jsx("span", { className: "sm:hidden", children: "Cluster Online: 10.3M" })
+          /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-1.5 text-[10px] sm:text-[11px] text-emerald-400 font-semibold bg-emerald-950/60 border border-emerald-800/60 px-2.5 sm:px-3 py-1 rounded-full shrink-0 self-start sm:self-auto", children: [
+            /* @__PURE__ */ jsx4("span", { className: "w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" }),
+            /* @__PURE__ */ jsx4("span", { className: "hidden sm:inline", children: "Cluster Online: 10,363,428 Records" }),
+            /* @__PURE__ */ jsx4("span", { className: "sm:hidden", children: "Cluster Online: 10.3M" })
           ] })
         ] }),
-        /* @__PURE__ */ jsxs("div", { className: `p-3 sm:p-6 ${isDark ? "bg-slate-900/60" : "bg-slate-50/50"}`, children: [
-          /* @__PURE__ */ jsx("div", { className: `max-h-[460px] overflow-y-auto overflow-x-auto rounded-xl border shadow-inner max-w-full ${isDark ? "border-slate-800" : "border-slate-200 bg-white"}`, children: /* @__PURE__ */ jsxs("table", { className: "w-full min-w-[650px] text-left text-xs", children: [
-            /* @__PURE__ */ jsx("thead", { className: `sticky top-0 uppercase tracking-wider text-[10px] z-10 border-b ${isDark ? "bg-slate-950 border-slate-800 text-slate-400" : "bg-slate-100 border-slate-200 text-slate-600"}`, children: /* @__PURE__ */ jsxs("tr", { children: [
-              /* @__PURE__ */ jsx("th", { className: "py-3 px-3.5 font-bold", children: "Company & Domain" }),
-              /* @__PURE__ */ jsx("th", { className: "py-3 px-3.5 font-bold", children: "Executive Decision Maker" }),
-              /* @__PURE__ */ jsx("th", { className: "py-3 px-3.5 font-bold", children: "Industry Sector" }),
-              /* @__PURE__ */ jsx("th", { className: "py-3 px-3.5 font-bold", children: "Intent Score" }),
-              /* @__PURE__ */ jsx("th", { className: "py-3 px-3.5 font-bold", children: "Verified Contact Info" })
+        /* @__PURE__ */ jsxs3("div", { className: `p-3 sm:p-6 ${isDark ? "bg-slate-900/60" : "bg-slate-50/50"}`, children: [
+          /* @__PURE__ */ jsx4("div", { className: `max-h-[460px] overflow-y-auto overflow-x-auto rounded-xl border shadow-inner max-w-full ${isDark ? "border-slate-800" : "border-slate-200 bg-white"}`, children: /* @__PURE__ */ jsxs3("table", { className: "w-full min-w-[650px] text-left text-xs", children: [
+            /* @__PURE__ */ jsx4("thead", { className: `sticky top-0 uppercase tracking-wider text-[10px] z-10 border-b ${isDark ? "bg-slate-950 border-slate-800 text-slate-400" : "bg-slate-100 border-slate-200 text-slate-600"}`, children: /* @__PURE__ */ jsxs3("tr", { children: [
+              /* @__PURE__ */ jsx4("th", { className: "py-3 px-3.5 font-bold", children: "Company & Domain" }),
+              /* @__PURE__ */ jsx4("th", { className: "py-3 px-3.5 font-bold", children: "Executive Decision Maker" }),
+              /* @__PURE__ */ jsx4("th", { className: "py-3 px-3.5 font-bold", children: "Industry Sector" }),
+              /* @__PURE__ */ jsx4("th", { className: "py-3 px-3.5 font-bold", children: "Intent Score" }),
+              /* @__PURE__ */ jsx4("th", { className: "py-3 px-3.5 font-bold", children: "Verified Contact Info" })
             ] }) }),
-            /* @__PURE__ */ jsx("tbody", { className: `divide-y ${isDark ? "divide-slate-800/60 text-slate-200" : "divide-slate-100 text-slate-700"}`, children: previewLoading ? [...Array(6)].map((_, i) => /* @__PURE__ */ jsxs("tr", { className: "animate-pulse", children: [
-              /* @__PURE__ */ jsxs("td", { className: "py-3.5 px-3.5", children: [
-                /* @__PURE__ */ jsx("div", { className: `h-4 rounded w-28 mb-1.5 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }),
-                /* @__PURE__ */ jsx("div", { className: `h-3 rounded w-20 ${isDark ? "bg-slate-800/60" : "bg-slate-100"}` })
+            /* @__PURE__ */ jsx4("tbody", { className: `divide-y ${isDark ? "divide-slate-800/60 text-slate-200" : "divide-slate-100 text-slate-700"}`, children: previewLoading ? [...Array(6)].map((_, i) => /* @__PURE__ */ jsxs3("tr", { className: "animate-pulse", children: [
+              /* @__PURE__ */ jsxs3("td", { className: "py-3.5 px-3.5", children: [
+                /* @__PURE__ */ jsx4("div", { className: `h-4 rounded w-28 mb-1.5 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }),
+                /* @__PURE__ */ jsx4("div", { className: `h-3 rounded w-20 ${isDark ? "bg-slate-800/60" : "bg-slate-100"}` })
               ] }),
-              /* @__PURE__ */ jsxs("td", { className: "py-3.5 px-3.5", children: [
-                /* @__PURE__ */ jsx("div", { className: `h-4 rounded w-24 mb-1.5 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }),
-                /* @__PURE__ */ jsx("div", { className: `h-3 rounded w-32 ${isDark ? "bg-slate-800/60" : "bg-slate-100"}` })
+              /* @__PURE__ */ jsxs3("td", { className: "py-3.5 px-3.5", children: [
+                /* @__PURE__ */ jsx4("div", { className: `h-4 rounded w-24 mb-1.5 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }),
+                /* @__PURE__ */ jsx4("div", { className: `h-3 rounded w-32 ${isDark ? "bg-slate-800/60" : "bg-slate-100"}` })
               ] }),
-              /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx("div", { className: `h-5 rounded w-20 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }) }),
-              /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx("div", { className: `h-4 rounded w-24 ${isDark ? "bg-orange-950/50" : "bg-orange-100"}` }) }),
-              /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx("div", { className: `h-4 rounded w-36 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }) })
+              /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx4("div", { className: `h-5 rounded w-20 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }) }),
+              /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx4("div", { className: `h-4 rounded w-24 ${isDark ? "bg-orange-950/50" : "bg-orange-100"}` }) }),
+              /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx4("div", { className: `h-4 rounded w-36 ${isDark ? "bg-slate-800" : "bg-slate-200"}` }) })
             ] }, i)) : (previewLeads.length > 0 ? previewLeads : [
               {
                 id: "fallback_1",
@@ -5535,52 +5941,52 @@ function LandingPageView({
             ]).map((lead) => {
               const maskedEmail = lead.contactEmail ? lead.contactEmail.replace(/^([^@]{2})[^@]+(@.*)$/, "$1\u2022\u2022\u2022\u2022$2") : "verified\u2022\u2022\u2022\u2022@domain.com";
               const maskedPhone = lead.contactPhone ? lead.contactPhone.slice(0, -4) + "XXXX" : "+1 (555) \u2022\u2022\u2022-XXXX";
-              return /* @__PURE__ */ jsxs("tr", { className: `transition-colors ${isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50"}`, children: [
-                /* @__PURE__ */ jsxs("td", { className: "py-3.5 px-3.5", children: [
-                  /* @__PURE__ */ jsx("div", { className: `font-bold truncate max-w-[190px] ${isDark ? "text-white" : "text-slate-900"}`, children: lead.companyName }),
-                  /* @__PURE__ */ jsxs("div", { className: `text-[11px] truncate max-w-[190px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: [
+              return /* @__PURE__ */ jsxs3("tr", { className: `transition-colors ${isDark ? "hover:bg-slate-800/40" : "hover:bg-slate-50"}`, children: [
+                /* @__PURE__ */ jsxs3("td", { className: "py-3.5 px-3.5", children: [
+                  /* @__PURE__ */ jsx4("div", { className: `font-bold truncate max-w-[190px] ${isDark ? "text-white" : "text-slate-900"}`, children: lead.companyName }),
+                  /* @__PURE__ */ jsxs3("div", { className: `text-[11px] truncate max-w-[190px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: [
                     lead.domain,
                     " \xB7 ",
                     lead.employeeRange
                   ] })
                 ] }),
-                /* @__PURE__ */ jsxs("td", { className: "py-3.5 px-3.5", children: [
-                  /* @__PURE__ */ jsx("div", { className: `font-semibold truncate max-w-[180px] ${isDark ? "text-slate-200" : "text-slate-900"}`, children: lead.contactName }),
-                  /* @__PURE__ */ jsx("div", { className: `text-[11px] truncate max-w-[180px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: lead.contactTitle })
+                /* @__PURE__ */ jsxs3("td", { className: "py-3.5 px-3.5", children: [
+                  /* @__PURE__ */ jsx4("div", { className: `font-semibold truncate max-w-[180px] ${isDark ? "text-slate-200" : "text-slate-900"}`, children: lead.contactName }),
+                  /* @__PURE__ */ jsx4("div", { className: `text-[11px] truncate max-w-[180px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: lead.contactTitle })
                 ] }),
-                /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx("span", { className: `px-2.5 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${isDark ? "bg-slate-800 text-slate-300 border-slate-700/60" : "bg-slate-100 text-slate-700 border-slate-200"}`, children: lead.industry || "Enterprise SaaS" }) }),
-                /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsxs("span", { className: "inline-flex items-center gap-1 font-extrabold text-orange-500 whitespace-nowrap", children: [
-                  /* @__PURE__ */ jsx(TrendingUp, { className: "w-3.5 h-3.5" }),
+                /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsx4("span", { className: `px-2.5 py-0.5 rounded-md border text-[11px] font-medium whitespace-nowrap ${isDark ? "bg-slate-800 text-slate-300 border-slate-700/60" : "bg-slate-100 text-slate-700 border-slate-200"}`, children: lead.industry || "Enterprise SaaS" }) }),
+                /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsxs3("span", { className: "inline-flex items-center gap-1 font-extrabold text-orange-500 whitespace-nowrap", children: [
+                  /* @__PURE__ */ jsx4(TrendingUp, { className: "w-3.5 h-3.5" }),
                   " ",
                   lead.buyingIntentScore || 88,
                   "% Intent"
                 ] }) }),
-                /* @__PURE__ */ jsx("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsxs("div", { className: `flex flex-col gap-1 font-mono text-[11px] ${isDark ? "text-emerald-400" : "text-emerald-700"}`, children: [
-                  /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-1.5 truncate max-w-[200px]", children: [
-                    /* @__PURE__ */ jsx(Mail, { className: "w-3.5 h-3.5 shrink-0" }),
-                    /* @__PURE__ */ jsx("span", { className: "truncate", children: maskedEmail })
+                /* @__PURE__ */ jsx4("td", { className: "py-3.5 px-3.5", children: /* @__PURE__ */ jsxs3("div", { className: `flex flex-col gap-1 font-mono text-[11px] ${isDark ? "text-emerald-400" : "text-emerald-700"}`, children: [
+                  /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-1.5 truncate max-w-[200px]", children: [
+                    /* @__PURE__ */ jsx4(Mail, { className: "w-3.5 h-3.5 shrink-0" }),
+                    /* @__PURE__ */ jsx4("span", { className: "truncate", children: maskedEmail })
                   ] }),
-                  /* @__PURE__ */ jsxs("div", { className: `flex items-center gap-1.5 text-[10px] truncate max-w-[200px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: [
-                    /* @__PURE__ */ jsx(Phone, { className: "w-3 h-3 shrink-0 text-slate-400" }),
-                    /* @__PURE__ */ jsx("span", { children: maskedPhone })
+                  /* @__PURE__ */ jsxs3("div", { className: `flex items-center gap-1.5 text-[10px] truncate max-w-[200px] ${isDark ? "text-slate-400" : "text-slate-500"}`, children: [
+                    /* @__PURE__ */ jsx4(Phone, { className: "w-3 h-3 shrink-0 text-slate-400" }),
+                    /* @__PURE__ */ jsx4("span", { children: maskedPhone })
                   ] })
                 ] }) })
               ] }, lead.id);
             }) })
           ] }) }),
-          /* @__PURE__ */ jsxs("div", { className: `mt-5 p-4 sm:p-5 border rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${isDark ? "bg-gradient-to-r from-orange-950/60 via-slate-900 to-slate-950 border-orange-500/30" : "bg-gradient-to-r from-orange-50 via-amber-50 to-orange-50/50 border-orange-200 shadow-xs"}`, children: [
-            /* @__PURE__ */ jsxs("div", { className: "flex items-start sm:items-center gap-3", children: [
-              /* @__PURE__ */ jsx("div", { className: "w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-orange-600 text-white flex items-center justify-center shrink-0 shadow-md", children: /* @__PURE__ */ jsx(Lock, { className: "w-4 h-4 sm:w-5 sm:h-5" }) }),
-              /* @__PURE__ */ jsxs("div", { children: [
-                /* @__PURE__ */ jsx("h4", { className: `text-xs sm:text-sm font-bold ${isDark ? "text-white" : "text-slate-900"}`, children: "Access Complete 10,363,428 Decision Maker Database" }),
-                /* @__PURE__ */ jsxs("p", { className: `text-[11px] sm:text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
+          /* @__PURE__ */ jsxs3("div", { className: `mt-5 p-4 sm:p-5 border rounded-xl flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 ${isDark ? "bg-gradient-to-r from-orange-950/60 via-slate-900 to-slate-950 border-orange-500/30" : "bg-gradient-to-r from-orange-50 via-amber-50 to-orange-50/50 border-orange-200 shadow-xs"}`, children: [
+            /* @__PURE__ */ jsxs3("div", { className: "flex items-start sm:items-center gap-3", children: [
+              /* @__PURE__ */ jsx4("div", { className: "w-9 h-9 sm:w-10 sm:h-10 rounded-xl bg-orange-600 text-white flex items-center justify-center shrink-0 shadow-md", children: /* @__PURE__ */ jsx4(Lock, { className: "w-4 h-4 sm:w-5 sm:h-5" }) }),
+              /* @__PURE__ */ jsxs3("div", { children: [
+                /* @__PURE__ */ jsx4("h4", { className: `text-xs sm:text-sm font-bold ${isDark ? "text-white" : "text-slate-900"}`, children: "Access Complete 10,363,428 Decision Maker Database" }),
+                /* @__PURE__ */ jsxs3("p", { className: `text-[11px] sm:text-xs ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
                   "Sign in or create an account to instantly receive ",
-                  /* @__PURE__ */ jsx("strong", { children: "100 free credits / day" }),
+                  /* @__PURE__ */ jsx4("strong", { children: "100 free credits / day" }),
                   " and reveal phone numbers and verified emails."
                 ] })
               ] })
             ] }),
-            /* @__PURE__ */ jsx(
+            /* @__PURE__ */ jsx4(
               "button",
               {
                 type: "button",
@@ -5593,82 +5999,83 @@ function LandingPageView({
         ] })
       ] }) })
     ] }),
-    /* @__PURE__ */ jsx("section", { id: "features", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-900 border-slate-800" : "bg-slate-100 border-slate-200"}`, children: /* @__PURE__ */ jsxs("div", { className: "max-w-7xl mx-auto space-y-10 sm:space-y-14", children: [
-      /* @__PURE__ */ jsxs("div", { className: "text-center max-w-2xl mx-auto space-y-3", children: [
-        /* @__PURE__ */ jsxs("div", { className: `inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-slate-800 text-orange-400 border border-slate-700" : "bg-white text-orange-600 border border-slate-200 shadow-xs"}`, children: [
-          /* @__PURE__ */ jsx(Layers, { className: "w-3.5 h-3.5" }),
-          /* @__PURE__ */ jsx("span", { children: "Engineered for Revenue Velocity" })
+    /* @__PURE__ */ jsx4(PublicPageBlocks, { id: "home", data: layout }),
+    /* @__PURE__ */ jsx4("section", { id: "features", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-900 border-slate-800" : "bg-slate-100 border-slate-200"}`, children: /* @__PURE__ */ jsxs3("div", { className: "max-w-7xl mx-auto space-y-10 sm:space-y-14", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "text-center max-w-2xl mx-auto space-y-3", children: [
+        /* @__PURE__ */ jsxs3("div", { className: `inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-slate-800 text-orange-400 border border-slate-700" : "bg-white text-orange-600 border border-slate-200 shadow-xs"}`, children: [
+          /* @__PURE__ */ jsx4(Layers, { className: "w-3.5 h-3.5" }),
+          /* @__PURE__ */ jsx4("span", { children: "Engineered for Revenue Velocity" })
         ] }),
-        /* @__PURE__ */ jsx("h2", { className: `text-2xl sm:text-4xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Enterprise Lead Intelligence Capabilities" }),
-        /* @__PURE__ */ jsx("p", { className: `text-xs sm:text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Modern search and filter infrastructure built to eliminate bounce-backs and power repeatable pipeline." })
+        /* @__PURE__ */ jsx4("h2", { className: `text-2xl sm:text-4xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Enterprise Lead Intelligence Capabilities" }),
+        /* @__PURE__ */ jsx4("p", { className: `text-xs sm:text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Modern search and filter infrastructure built to eliminate bounce-backs and power repeatable pipeline." })
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6", children: [
-        /* @__PURE__ */ jsxs("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
-          /* @__PURE__ */ jsx("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx(TrendingUp, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
-          /* @__PURE__ */ jsx("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Deep Intent & Buying Signals" }),
-          /* @__PURE__ */ jsx("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Filter prospect lists by active buying velocity, recent hiring growth, Series funding rounds, and technographic changes." })
+      /* @__PURE__ */ jsxs3("div", { className: "grid grid-cols-1 md:grid-cols-3 gap-5 sm:gap-6", children: [
+        /* @__PURE__ */ jsxs3("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
+          /* @__PURE__ */ jsx4("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx4(TrendingUp, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
+          /* @__PURE__ */ jsx4("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Deep Intent & Buying Signals" }),
+          /* @__PURE__ */ jsx4("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Filter prospect lists by active buying velocity, recent hiring growth, Series funding rounds, and technographic changes." })
         ] }),
-        /* @__PURE__ */ jsxs("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
-          /* @__PURE__ */ jsx("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx(ShieldCheck, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
-          /* @__PURE__ */ jsx("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "99.4% Deliverable Work Emails" }),
-          /* @__PURE__ */ jsx("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Zero bounce-backs. Every email address is verified via dynamic SMTP pinging, MX integrity testing, and anti-spam filters." })
+        /* @__PURE__ */ jsxs3("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
+          /* @__PURE__ */ jsx4("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx4(ShieldCheck, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
+          /* @__PURE__ */ jsx4("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "99.4% Deliverable Work Emails" }),
+          /* @__PURE__ */ jsx4("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Zero bounce-backs. Every email address is verified via dynamic SMTP pinging, MX integrity testing, and anti-spam filters." })
         ] }),
-        /* @__PURE__ */ jsxs("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
-          /* @__PURE__ */ jsx("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx(Download, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
-          /* @__PURE__ */ jsx("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Instant CSV & CRM Exports" }),
-          /* @__PURE__ */ jsx("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Download filtered decision maker lists to formatted CSV with full contact names, direct dials, company revenues, and intent scores." })
+        /* @__PURE__ */ jsxs3("div", { className: `p-5 sm:p-7 rounded-2xl border transition-all space-y-4 ${isDark ? "bg-slate-950/70 border-slate-800 hover:border-orange-500/40" : "bg-white border-slate-200 hover:border-orange-400 shadow-sm"}`, children: [
+          /* @__PURE__ */ jsx4("div", { className: `w-11 h-11 sm:w-12 sm:h-12 rounded-xl flex items-center justify-center ${isDark ? "bg-orange-950/70 border border-orange-800/50 text-orange-400" : "bg-orange-100 text-orange-600"}`, children: /* @__PURE__ */ jsx4(Download, { className: "w-5 h-5 sm:w-6 sm:h-6" }) }),
+          /* @__PURE__ */ jsx4("h3", { className: `text-base sm:text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Instant CSV & CRM Exports" }),
+          /* @__PURE__ */ jsx4("p", { className: `text-xs leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Download filtered decision maker lists to formatted CSV with full contact names, direct dials, company revenues, and intent scores." })
         ] })
       ] })
     ] }) }),
-    /* @__PURE__ */ jsx("section", { id: "pricing", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-950 border-slate-800" : "bg-white border-slate-200"}`, children: /* @__PURE__ */ jsxs("div", { className: "max-w-7xl mx-auto space-y-10 sm:space-y-14", children: [
-      /* @__PURE__ */ jsxs("div", { className: "text-center max-w-3xl mx-auto space-y-3 sm:space-y-4", children: [
-        /* @__PURE__ */ jsxs("div", { className: `inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-orange-950/80 border border-orange-800/70 text-orange-400" : "bg-orange-100 border border-orange-200 text-orange-800"}`, children: [
-          /* @__PURE__ */ jsx(Zap, { className: "w-3.5 h-3.5 fill-current" }),
-          /* @__PURE__ */ jsx("span", { children: "Transparent Daily Replenished Credits" })
+    /* @__PURE__ */ jsx4("section", { id: "pricing", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-950 border-slate-800" : "bg-white border-slate-200"}`, children: /* @__PURE__ */ jsxs3("div", { className: "max-w-7xl mx-auto space-y-10 sm:space-y-14", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "text-center max-w-3xl mx-auto space-y-3 sm:space-y-4", children: [
+        /* @__PURE__ */ jsxs3("div", { className: `inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-orange-950/80 border border-orange-800/70 text-orange-400" : "bg-orange-100 border border-orange-200 text-orange-800"}`, children: [
+          /* @__PURE__ */ jsx4(Zap, { className: "w-3.5 h-3.5 fill-current" }),
+          /* @__PURE__ */ jsx4("span", { children: "Transparent Daily Replenished Credits" })
         ] }),
-        /* @__PURE__ */ jsx("h2", { className: `text-2xl sm:text-4xl font-extrabold font-display tracking-tight ${isDark ? "text-white" : "text-slate-900"}`, children: "Predictable Pricing with Daily Refreshed Credits" }),
-        /* @__PURE__ */ jsxs("p", { className: `text-sm sm:text-base ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
+        /* @__PURE__ */ jsx4("h2", { className: `text-2xl sm:text-4xl font-extrabold font-display tracking-tight ${isDark ? "text-white" : "text-slate-900"}`, children: "Predictable Pricing with Daily Refreshed Credits" }),
+        /* @__PURE__ */ jsxs3("p", { className: `text-sm sm:text-base ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
           "Start free with ",
-          /* @__PURE__ */ jsx("strong", { children: "100 verified credits every 24 hours" }),
+          /* @__PURE__ */ jsx4("strong", { children: "100 verified credits every 24 hours" }),
           ". Scale effortlessly with daily allowances from $10/mo up to unlimited."
         ] })
       ] }),
-      /* @__PURE__ */ jsx("div", { className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 items-stretch", children: PRICING_PLANS.map((plan) => /* @__PURE__ */ jsxs(
+      /* @__PURE__ */ jsx4("div", { className: "grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 items-stretch", children: PRICING_PLANS.map((plan) => /* @__PURE__ */ jsxs3(
         "div",
         {
           className: `relative rounded-2xl p-5 sm:p-7 border flex flex-col justify-between transition-all hover:shadow-2xl ${isDark ? plan.popular ? "border-orange-500 bg-slate-900/95 ring-2 ring-orange-500/30 shadow-xl" : "border-slate-800 bg-slate-900/60 hover:border-slate-700" : plan.popular ? "border-orange-500 bg-orange-50/20 ring-2 ring-orange-500/20 shadow-lg" : "border-slate-200 bg-white hover:border-slate-300 shadow-sm"}`,
           children: [
-            plan.popular && /* @__PURE__ */ jsx("div", { className: "absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase bg-orange-600 text-white shadow-md whitespace-nowrap", children: "Most Popular \u{1F525}" }),
-            /* @__PURE__ */ jsxs("div", { children: [
-              /* @__PURE__ */ jsx("div", { className: "flex items-center justify-between gap-2 mb-2", children: /* @__PURE__ */ jsx("h3", { className: `text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: plan.name }) }),
-              /* @__PURE__ */ jsx("span", { className: `inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase border mb-4 ${plan.badgeColor}`, children: plan.badge }),
-              /* @__PURE__ */ jsxs("div", { className: "mb-4", children: [
-                /* @__PURE__ */ jsxs("div", { className: "flex items-baseline gap-1", children: [
-                  /* @__PURE__ */ jsx("span", { className: `text-3xl sm:text-4xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: plan.priceDisplay }),
-                  /* @__PURE__ */ jsx("span", { className: `text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`, children: plan.billingPeriod })
+            plan.popular && /* @__PURE__ */ jsx4("div", { className: "absolute -top-3.5 left-1/2 -translate-x-1/2 px-3.5 py-1 rounded-full text-[11px] font-bold tracking-wide uppercase bg-orange-600 text-white shadow-md whitespace-nowrap", children: "Most Popular \u{1F525}" }),
+            /* @__PURE__ */ jsxs3("div", { children: [
+              /* @__PURE__ */ jsx4("div", { className: "flex items-center justify-between gap-2 mb-2", children: /* @__PURE__ */ jsx4("h3", { className: `text-lg font-bold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: plan.name }) }),
+              /* @__PURE__ */ jsx4("span", { className: `inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold tracking-wide uppercase border mb-4 ${plan.badgeColor}`, children: plan.badge }),
+              /* @__PURE__ */ jsxs3("div", { className: "mb-4", children: [
+                /* @__PURE__ */ jsxs3("div", { className: "flex items-baseline gap-1", children: [
+                  /* @__PURE__ */ jsx4("span", { className: `text-3xl sm:text-4xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: plan.priceDisplay }),
+                  /* @__PURE__ */ jsx4("span", { className: `text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-500"}`, children: plan.billingPeriod })
                 ] }),
-                /* @__PURE__ */ jsxs("div", { className: `mt-2.5 py-1.5 px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${isDark ? "bg-orange-950/60 border-orange-800/60 text-orange-300" : "bg-orange-100/80 border-orange-200 text-orange-900"}`, children: [
-                  /* @__PURE__ */ jsx(Zap, { className: "w-3.5 h-3.5 text-orange-500 shrink-0" }),
-                  /* @__PURE__ */ jsx("span", { children: plan.dailyCreditsDisplay })
+                /* @__PURE__ */ jsxs3("div", { className: `mt-2.5 py-1.5 px-2.5 rounded-lg border text-xs font-bold flex items-center gap-1.5 ${isDark ? "bg-orange-950/60 border-orange-800/60 text-orange-300" : "bg-orange-100/80 border-orange-200 text-orange-900"}`, children: [
+                  /* @__PURE__ */ jsx4(Zap, { className: "w-3.5 h-3.5 text-orange-500 shrink-0" }),
+                  /* @__PURE__ */ jsx4("span", { children: plan.dailyCreditsDisplay })
                 ] })
               ] }),
-              /* @__PURE__ */ jsx("p", { className: `text-xs mb-6 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: plan.tagline }),
-              /* @__PURE__ */ jsx("div", { className: `border-t pt-5 space-y-3 text-xs ${isDark ? "border-slate-800 text-slate-300" : "border-slate-100 text-slate-700"}`, children: plan.features.map((feature, idx) => /* @__PURE__ */ jsxs("div", { className: "flex items-start gap-2 leading-snug", children: [
-                /* @__PURE__ */ jsx(Check, { className: "w-4 h-4 text-emerald-500 shrink-0 mt-0.5" }),
-                /* @__PURE__ */ jsx("span", { children: feature })
+              /* @__PURE__ */ jsx4("p", { className: `text-xs mb-6 leading-relaxed ${isDark ? "text-slate-400" : "text-slate-600"}`, children: plan.tagline }),
+              /* @__PURE__ */ jsx4("div", { className: `border-t pt-5 space-y-3 text-xs ${isDark ? "border-slate-800 text-slate-300" : "border-slate-100 text-slate-700"}`, children: plan.features.map((feature, idx) => /* @__PURE__ */ jsxs3("div", { className: "flex items-start gap-2 leading-snug", children: [
+                /* @__PURE__ */ jsx4(Check, { className: "w-4 h-4 text-emerald-500 shrink-0 mt-0.5" }),
+                /* @__PURE__ */ jsx4("span", { children: feature })
               ] }, idx)) })
             ] }),
-            /* @__PURE__ */ jsxs("div", { className: "mt-8 pt-4", children: [
-              plan.id === "free" && /* @__PURE__ */ jsx("div", { className: `text-[11px] text-center mb-2 font-medium ${isDark ? "text-slate-500" : "text-slate-400"}`, children: "No credit card required" }),
-              /* @__PURE__ */ jsxs(
+            /* @__PURE__ */ jsxs3("div", { className: "mt-8 pt-4", children: [
+              plan.id === "free" && /* @__PURE__ */ jsx4("div", { className: `text-[11px] text-center mb-2 font-medium ${isDark ? "text-slate-500" : "text-slate-400"}`, children: "No credit card required" }),
+              /* @__PURE__ */ jsxs3(
                 "button",
                 {
                   type: "button",
                   onClick: () => handleOpenAuth(plan.id),
                   className: `w-full py-3 px-4 rounded-xl text-xs font-bold transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer ${plan.popular ? "bg-orange-600 hover:bg-orange-500 text-white shadow-orange-600/30" : plan.id === "unlimited" ? "bg-purple-600 hover:bg-purple-500 text-white" : isDark ? "bg-slate-800 hover:bg-slate-700 text-white" : "bg-slate-900 hover:bg-slate-800 text-white"}`,
                   children: [
-                    /* @__PURE__ */ jsx("span", { children: plan.ctaText }),
-                    /* @__PURE__ */ jsx(ArrowRight, { className: "w-3.5 h-3.5" })
+                    /* @__PURE__ */ jsx4("span", { children: plan.ctaText }),
+                    /* @__PURE__ */ jsx4(ArrowRight, { className: "w-3.5 h-3.5" })
                   ]
                 }
               )
@@ -5678,68 +6085,68 @@ function LandingPageView({
         plan.id
       )) })
     ] }) }),
-    /* @__PURE__ */ jsx("section", { id: "mobile-app", className: `py-14 sm:py-20 px-4 sm:px-6 border-t ${isDark ? "bg-slate-950 border-slate-800" : "bg-white border-slate-200"}`, children: /* @__PURE__ */ jsx("div", { className: "max-w-5xl mx-auto", children: /* @__PURE__ */ jsxs("div", { className: `rounded-2xl border p-6 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-8 ${isDark ? "bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border-slate-800 shadow-2xl" : "bg-gradient-to-br from-slate-50 via-white to-emerald-50/50 border-slate-200 shadow-lg"}`, children: [
-      /* @__PURE__ */ jsxs("div", { className: "space-y-4 text-center md:text-left max-w-xl", children: [
-        /* @__PURE__ */ jsxs("div", { className: `inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-emerald-950/80 border border-emerald-700/60 text-emerald-300" : "bg-emerald-100 border border-emerald-200 text-emerald-800"}`, children: [
-          /* @__PURE__ */ jsx(Smartphone, { className: "w-3.5 h-3.5" }),
-          /* @__PURE__ */ jsx("span", { children: "Official Android Mobile App \xB7 v1.0.5" })
+    /* @__PURE__ */ jsx4("section", { id: "mobile-app", className: `py-14 sm:py-20 px-4 sm:px-6 border-t ${isDark ? "bg-slate-950 border-slate-800" : "bg-white border-slate-200"}`, children: /* @__PURE__ */ jsx4("div", { className: "max-w-5xl mx-auto", children: /* @__PURE__ */ jsxs3("div", { className: `rounded-2xl border p-6 sm:p-10 flex flex-col md:flex-row items-center justify-between gap-8 ${isDark ? "bg-gradient-to-br from-slate-900 via-slate-900 to-emerald-950/30 border-slate-800 shadow-2xl" : "bg-gradient-to-br from-slate-50 via-white to-emerald-50/50 border-slate-200 shadow-lg"}`, children: [
+      /* @__PURE__ */ jsxs3("div", { className: "space-y-4 text-center md:text-left max-w-xl", children: [
+        /* @__PURE__ */ jsxs3("div", { className: `inline-flex items-center gap-2 px-3 py-1 rounded-full text-xs font-semibold ${isDark ? "bg-emerald-950/80 border border-emerald-700/60 text-emerald-300" : "bg-emerald-100 border border-emerald-200 text-emerald-800"}`, children: [
+          /* @__PURE__ */ jsx4(Smartphone, { className: "w-3.5 h-3.5" }),
+          /* @__PURE__ */ jsx4("span", { children: "Official Android Mobile App \xB7 v1.0.5" })
         ] }),
-        /* @__PURE__ */ jsx("h2", { className: `text-2xl sm:text-3xl font-extrabold font-display tracking-tight ${isDark ? "text-white" : "text-slate-900"}`, children: "Take LeadsArrow Everywhere on Android" }),
-        /* @__PURE__ */ jsxs("p", { className: `text-xs sm:text-sm leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"}`, children: [
+        /* @__PURE__ */ jsx4("h2", { className: `text-2xl sm:text-3xl font-extrabold font-display tracking-tight ${isDark ? "text-white" : "text-slate-900"}`, children: "Take LeadsArrow Everywhere on Android" }),
+        /* @__PURE__ */ jsxs3("p", { className: `text-xs sm:text-sm leading-relaxed ${isDark ? "text-slate-300" : "text-slate-600"}`, children: [
           "Search 10.3M+ decision makers, reveal verified emails & direct phone numbers, and manage your saved target lists straight from your Android phone \u2014 in a fast, lightweight ",
-          /* @__PURE__ */ jsx("strong", { children: "10.5 MB" }),
+          /* @__PURE__ */ jsx4("strong", { children: "10.5 MB" }),
           " standalone app."
         ] }),
-        /* @__PURE__ */ jsxs("div", { className: `flex flex-wrap items-center justify-center md:justify-start gap-4 text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
-          /* @__PURE__ */ jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsx(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
+        /* @__PURE__ */ jsxs3("div", { className: `flex flex-wrap items-center justify-center md:justify-start gap-4 text-xs font-medium ${isDark ? "text-slate-400" : "text-slate-600"}`, children: [
+          /* @__PURE__ */ jsxs3("span", { className: "inline-flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsx4(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
             "10.5 MB Lightweight APK"
           ] }),
-          /* @__PURE__ */ jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsx(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
+          /* @__PURE__ */ jsxs3("span", { className: "inline-flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsx4(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
             "Android 7.0+ (arm64-v8a)"
           ] }),
-          /* @__PURE__ */ jsxs("span", { className: "inline-flex items-center gap-1.5", children: [
-            /* @__PURE__ */ jsx(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
+          /* @__PURE__ */ jsxs3("span", { className: "inline-flex items-center gap-1.5", children: [
+            /* @__PURE__ */ jsx4(Check, { className: "w-4 h-4 text-emerald-500 shrink-0" }),
             "Signed Release Build"
           ] })
         ] })
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "flex flex-col items-center gap-3 shrink-0 w-full md:w-auto", children: [
-        /* @__PURE__ */ jsxs(
+      /* @__PURE__ */ jsxs3("div", { className: "flex flex-col items-center gap-3 shrink-0 w-full md:w-auto", children: [
+        /* @__PURE__ */ jsxs3(
           "a",
           {
             href: "/downloads/LeadsArrow.apk?v=1.0.5",
             download: "LeadsArrow.apk",
             className: "w-full md:w-auto px-7 py-4 text-sm font-extrabold text-white bg-gradient-to-r from-emerald-600 to-teal-600 hover:from-emerald-500 hover:to-teal-500 rounded-xl shadow-lg shadow-emerald-600/25 transition-all inline-flex items-center justify-center gap-2.5 transform hover:-translate-y-0.5",
             children: [
-              /* @__PURE__ */ jsx(Download, { className: "w-4 h-4 shrink-0" }),
-              /* @__PURE__ */ jsx("span", { children: "Download LeadsArrow APK" })
+              /* @__PURE__ */ jsx4(Download, { className: "w-4 h-4 shrink-0" }),
+              /* @__PURE__ */ jsx4("span", { children: "Download LeadsArrow APK" })
             ]
           }
         ),
-        /* @__PURE__ */ jsx("span", { className: `text-[11px] text-center ${isDark ? "text-slate-400" : "text-slate-500"}`, children: "Direct download \xB7 Allow \u201CInstall unknown apps\u201D on Android" })
+        /* @__PURE__ */ jsx4("span", { className: `text-[11px] text-center ${isDark ? "text-slate-400" : "text-slate-500"}`, children: "Direct download \xB7 Allow \u201CInstall unknown apps\u201D on Android" })
       ] })
     ] }) }) }),
-    /* @__PURE__ */ jsx("section", { id: "faq", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-200"}`, children: /* @__PURE__ */ jsxs("div", { className: "max-w-3xl mx-auto space-y-8 sm:space-y-10", children: [
-      /* @__PURE__ */ jsxs("div", { className: "text-center space-y-2", children: [
-        /* @__PURE__ */ jsx("h2", { className: `text-2xl sm:text-3xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Frequently Asked Questions" }),
-        /* @__PURE__ */ jsx("p", { className: `text-xs sm:text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Clear answers regarding daily credit allowances, exports, and data accuracy." })
+    /* @__PURE__ */ jsx4("section", { id: "faq", className: `py-14 sm:py-24 px-4 sm:px-6 border-t ${isDark ? "bg-slate-900 border-slate-800" : "bg-slate-50 border-slate-200"}`, children: /* @__PURE__ */ jsxs3("div", { className: "max-w-3xl mx-auto space-y-8 sm:space-y-10", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "text-center space-y-2", children: [
+        /* @__PURE__ */ jsx4("h2", { className: `text-2xl sm:text-3xl font-extrabold font-display ${isDark ? "text-white" : "text-slate-900"}`, children: "Frequently Asked Questions" }),
+        /* @__PURE__ */ jsx4("p", { className: `text-xs sm:text-sm ${isDark ? "text-slate-400" : "text-slate-600"}`, children: "Clear answers regarding daily credit allowances, exports, and data accuracy." })
       ] }),
-      /* @__PURE__ */ jsx("div", { className: "space-y-3.5", children: faqs.map((faq, idx) => /* @__PURE__ */ jsxs(
+      /* @__PURE__ */ jsx4("div", { className: "space-y-3.5", children: faqs.map((faq, idx) => /* @__PURE__ */ jsxs3(
         "div",
         {
           className: `border rounded-xl overflow-hidden transition-all ${isDark ? "border-slate-800 bg-slate-950/80" : "border-slate-200 bg-white shadow-xs"}`,
           children: [
-            /* @__PURE__ */ jsxs(
+            /* @__PURE__ */ jsxs3(
               "button",
               {
                 type: "button",
                 onClick: () => setOpenFaq(openFaq === idx ? -1 : idx),
                 className: `w-full px-4 sm:px-5 py-3.5 sm:py-4 text-left font-semibold text-xs sm:text-sm flex items-center justify-between gap-4 cursor-pointer transition-colors ${isDark ? "text-slate-200 hover:bg-slate-900/60" : "text-slate-900 hover:bg-slate-50"}`,
                 children: [
-                  /* @__PURE__ */ jsx("span", { children: faq.q }),
-                  /* @__PURE__ */ jsx(
+                  /* @__PURE__ */ jsx4("span", { children: faq.q }),
+                  /* @__PURE__ */ jsx4(
                     ChevronDown,
                     {
                       className: `w-4 h-4 text-slate-400 transition-transform ${openFaq === idx ? "rotate-180 text-orange-500" : ""}`
@@ -5748,41 +6155,41 @@ function LandingPageView({
                 ]
               }
             ),
-            openFaq === idx && /* @__PURE__ */ jsx("div", { className: `px-4 sm:px-5 pb-4 pt-1 text-xs leading-relaxed border-t ${isDark ? "text-slate-400 border-slate-800/60 bg-slate-900/30" : "text-slate-600 border-slate-100 bg-slate-50/50"}`, children: faq.a })
+            openFaq === idx && /* @__PURE__ */ jsx4("div", { className: `px-4 sm:px-5 pb-4 pt-1 text-xs leading-relaxed border-t ${isDark ? "text-slate-400 border-slate-800/60 bg-slate-900/30" : "text-slate-600 border-slate-100 bg-slate-50/50"}`, children: faq.a })
           ]
         },
         idx
       )) })
     ] }) }),
-    /* @__PURE__ */ jsx("section", { className: "py-14 sm:py-20 px-4 sm:px-6 bg-gradient-to-r from-orange-600 via-orange-500 to-amber-600 text-white text-center", children: /* @__PURE__ */ jsxs("div", { className: "max-w-3xl mx-auto space-y-5 sm:space-y-6", children: [
-      /* @__PURE__ */ jsx("h2", { className: "text-2xl sm:text-4xl font-black font-display tracking-tight", children: "Ready to Supercharge Your B2B Outbound?" }),
-      /* @__PURE__ */ jsx("p", { className: "text-xs sm:text-base text-orange-100 max-w-xl mx-auto leading-relaxed", children: "Get 100 free verified credits every day on our Free plan. Sign in to start exploring 10M+ decision makers right now." }),
-      /* @__PURE__ */ jsx("div", { className: "pt-2", children: /* @__PURE__ */ jsxs(
+    /* @__PURE__ */ jsx4("section", { className: "py-14 sm:py-20 px-4 sm:px-6 bg-gradient-to-r from-orange-600 via-orange-500 to-amber-600 text-white text-center", children: /* @__PURE__ */ jsxs3("div", { className: "max-w-3xl mx-auto space-y-5 sm:space-y-6", children: [
+      /* @__PURE__ */ jsx4("h2", { className: "text-2xl sm:text-4xl font-black font-display tracking-tight", children: "Ready to Supercharge Your B2B Outbound?" }),
+      /* @__PURE__ */ jsx4("p", { className: "text-xs sm:text-base text-orange-100 max-w-xl mx-auto leading-relaxed", children: "Get 100 free verified credits every day on our Free plan. Sign in to start exploring 10M+ decision makers right now." }),
+      /* @__PURE__ */ jsx4("div", { className: "pt-2", children: /* @__PURE__ */ jsxs3(
         "button",
         {
           type: "button",
           onClick: () => handleOpenAuth("free"),
           className: "px-7 sm:px-9 py-3.5 sm:py-4 text-xs sm:text-sm font-extrabold text-orange-700 bg-white hover:bg-orange-50 rounded-xl shadow-xl transition-all cursor-pointer inline-flex items-center gap-2 transform hover:-translate-y-0.5",
           children: [
-            /* @__PURE__ */ jsx("span", { children: user ? "Open Workspace Dashboard" : "Get Started Free \u2014 100 Credits/Day" }),
-            /* @__PURE__ */ jsx(ArrowRight, { className: "w-4 h-4" })
+            /* @__PURE__ */ jsx4("span", { children: user ? "Open Workspace Dashboard" : "Get Started Free \u2014 100 Credits/Day" }),
+            /* @__PURE__ */ jsx4(ArrowRight, { className: "w-4 h-4" })
           ]
         }
       ) })
     ] }) }),
-    /* @__PURE__ */ jsx("footer", { className: "bg-slate-950 text-slate-400 py-10 sm:py-12 px-4 sm:px-6 text-xs border-t border-slate-800 w-full", children: /* @__PURE__ */ jsxs("div", { className: "max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left", children: [
-      /* @__PURE__ */ jsxs("div", { className: "flex items-center gap-2.5 text-white font-bold font-display text-base", children: [
-        /* @__PURE__ */ jsx("span", { className: "w-2.5 h-2.5 rounded-full bg-orange-500 shadow-xs shrink-0" }),
-        /* @__PURE__ */ jsx("span", { children: "LeadsArrow B2B Intelligence" })
+    /* @__PURE__ */ jsx4("footer", { className: "bg-slate-950 text-slate-400 py-10 sm:py-12 px-4 sm:px-6 text-xs border-t border-slate-800 w-full", children: /* @__PURE__ */ jsxs3("div", { className: "max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-6 text-center sm:text-left", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "flex items-center gap-2.5 text-white font-bold font-display text-base", children: [
+        /* @__PURE__ */ jsx4("span", { className: "w-2.5 h-2.5 rounded-full bg-orange-500 shadow-xs shrink-0" }),
+        /* @__PURE__ */ jsx4("span", { children: "LeadsArrow B2B Intelligence" })
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "flex flex-wrap items-center justify-center gap-4 sm:gap-6", children: [
-        /* @__PURE__ */ jsx("a", { href: "#features", className: "hover:text-white transition-colors", children: "Features" }),
-        /* @__PURE__ */ jsx("a", { href: "#preview", className: "hover:text-white transition-colors", children: "10M+ Database" }),
-        /* @__PURE__ */ jsx("a", { href: "#pricing", className: "hover:text-white transition-colors", children: "Pricing Plans" }),
-        /* @__PURE__ */ jsx("a", { href: "/downloads/LeadsArrow.apk?v=1.0.5", download: "LeadsArrow.apk", className: "text-emerald-400 hover:text-emerald-300 font-semibold transition-colors", children: "Download Android App" }),
-        /* @__PURE__ */ jsx("a", { href: "#faq", className: "hover:text-white transition-colors", children: "FAQ" }),
-        /* @__PURE__ */ jsx("a", { href: "/blog", className: "hover:text-white transition-colors", children: "Blog" }),
-        /* @__PURE__ */ jsx(
+      /* @__PURE__ */ jsxs3("div", { className: "flex flex-wrap items-center justify-center gap-4 sm:gap-6", children: [
+        /* @__PURE__ */ jsx4("a", { href: "#features", className: "hover:text-white transition-colors", children: "Features" }),
+        /* @__PURE__ */ jsx4("a", { href: "#preview", className: "hover:text-white transition-colors", children: "10M+ Database" }),
+        /* @__PURE__ */ jsx4("a", { href: "#pricing", className: "hover:text-white transition-colors", children: "Pricing Plans" }),
+        /* @__PURE__ */ jsx4("a", { href: "/downloads/LeadsArrow.apk?v=1.0.5", download: "LeadsArrow.apk", className: "text-emerald-400 hover:text-emerald-300 font-semibold transition-colors", children: "Download Android App" }),
+        /* @__PURE__ */ jsx4("a", { href: "#faq", className: "hover:text-white transition-colors", children: "FAQ" }),
+        /* @__PURE__ */ jsx4("a", { href: "/blog", className: "hover:text-white transition-colors", children: "Blog" }),
+        /* @__PURE__ */ jsx4(
           "button",
           {
             type: "button",
@@ -5792,7 +6199,7 @@ function LandingPageView({
           }
         )
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "text-slate-500 text-[11px] sm:text-xs", children: [
+      /* @__PURE__ */ jsxs3("div", { className: "text-slate-500 text-[11px] sm:text-xs", children: [
         "\xA9 ",
         (/* @__PURE__ */ new Date()).getFullYear(),
         " LeadsArrow Inc. All rights reserved."
@@ -5802,13 +6209,16 @@ function LandingPageView({
 }
 
 // server/publicLanding.jsx
-import { jsx as jsx2 } from "react/jsx-runtime";
+import { jsx as jsx5 } from "react/jsx-runtime";
 var markupByTheme = /* @__PURE__ */ new Map();
-function renderPublicLanding(template, cookie = "") {
+function renderPublicLanding(template, cookie = "", layout = null) {
   const light = /(?:^|;\s*)leadsarrow_theme=light(?:;|$)/.test(cookie);
+  if (layout) {
+    return template.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, () => renderToStaticMarkup(/* @__PURE__ */ jsx5("div", { id: "public-landing", children: /* @__PURE__ */ jsx5(LandingPageView, { isDark: !light, layout }) })));
+  }
   if (!markupByTheme.has(light)) {
     markupByTheme.set(light, renderToStaticMarkup(
-      /* @__PURE__ */ jsx2("div", { id: "public-landing", children: /* @__PURE__ */ jsx2(LandingPageView, { isDark: !light }) })
+      /* @__PURE__ */ jsx5("div", { id: "public-landing", children: /* @__PURE__ */ jsx5(LandingPageView, { isDark: !light }) })
     ));
   }
   return template.replace(
@@ -5818,6 +6228,11 @@ function renderPublicLanding(template, cookie = "") {
 }
 
 // server/app.ts
+function embedPublishedLayout(html, id, content) {
+  if (!content) return html;
+  const json = JSON.stringify(content).replaceAll("<", "\\u003c");
+  return html.replace("</body>", () => `<script type="application/json" id="published-page-layout" data-page="${id}">${json}</script></body>`);
+}
 async function createApp(projectRoot = process.cwd()) {
   const app = express();
   app.use(express.json({ limit: "500mb" }));
@@ -5858,15 +6273,16 @@ ${sitemap}`);
   });
   app.get(["/", "/index.html"], async (req, res, next) => {
     try {
-      const [settings, template] = await Promise.all([
+      const [settings, template, layout] = await Promise.all([
         readPublicSeoSettings(),
-        readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8")
+        readFile2(path2.join(vite ? projectRoot : distPath, "index.html"), "utf8"),
+        readPublishedPageContent("home")
       ]);
       const html = vite ? await vite.transformIndexHtml(req.originalUrl, template) : template;
       const privateEntry = Boolean(req.headers.authorization) || req.query.app === "android" || req.query.platform === "apk";
       const indexable = settings.indexable && !privateEntry;
       if (privateEntry) res.set("X-Robots-Tag", "noindex, nofollow");
-      res.set("Cache-Control", "no-cache, no-store, must-revalidate").type("html").send(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie));
+      res.set("Cache-Control", "no-cache, no-store, must-revalidate").type("html").send(embedPublishedLayout(renderPublicLanding(renderSeoHead(html, settings, indexable), req.headers.cookie, layout), "home", layout));
     } catch (error) {
       next(error);
     }
@@ -5881,8 +6297,8 @@ ${sitemap}`);
       const shell = html.replace(/<!-- public-landing -->[\s\S]*?<!-- \/public-landing -->/, "");
       res.set("Cache-Control", "no-cache, no-store, must-revalidate");
       if (!req.params.slug) {
-        const settings = await readPublicBlogIndexSeo(home);
-        return res.type("html").send(renderSeoHead(shell, settings, settings.indexable));
+        const [settings, layout] = await Promise.all([readPublicBlogIndexSeo(home), readPublishedPageContent("blog")]);
+        return res.type("html").send(embedPublishedLayout(renderSeoHead(shell, settings, settings.indexable), "blog", layout));
       }
       let article;
       let unavailable = false;

@@ -54,7 +54,7 @@ export default function SeoSettingsPanel() {
   );
 }
 
-function PublicPageSeoForm({ page, onDirty, onSaving }) {
+export function PublicPageSeoForm({ page, onDirty, onSaving }) {
   const [published, setPublished] = useState(null);
   const [draft, setDraft] = useState(null);
   const [attempt, setAttempt] = useState(0);
@@ -78,7 +78,7 @@ function PublicPageSeoForm({ page, onDirty, onSaving }) {
     return () => controller.abort();
   }, [page.id, attempt]);
 
-  useEffect(() => { onDirty(dirty); }, [dirty, onDirty]);
+  useEffect(() => { onDirty?.(dirty); }, [dirty, onDirty]);
 
   function change(field, value) {
     setDraft((current) => ({ ...current, [field]: value }));
@@ -89,7 +89,7 @@ function PublicPageSeoForm({ page, onDirty, onSaving }) {
   async function publish(event) {
     event.preventDefault();
     setSaving(true);
-    onSaving(true);
+    onSaving?.(true);
     setError('');
     setNotice('');
     try {
@@ -101,7 +101,7 @@ function PublicPageSeoForm({ page, onDirty, onSaving }) {
       setError(failure.message);
     } finally {
       setSaving(false);
-      onSaving(false);
+      onSaving?.(false);
     }
   }
 

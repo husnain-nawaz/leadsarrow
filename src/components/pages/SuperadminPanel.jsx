@@ -3,7 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import {
   Users,
   LayoutDashboard,
-  LayoutTemplate,
+  PanelsTopLeft,
   Globe,
   Menu,
   CreditCard,
@@ -57,6 +57,7 @@ import { FILTER_TAXONOMY } from '../../data/taxonomy.js';
 import AdminOverview from './AdminOverview.jsx';
 import SeoSettingsPanel from './SeoSettingsPanel.jsx';
 import BlogAdmin from './BlogAdmin.jsx';
+import PagesAdmin from './PagesAdmin.jsx';
 import RolesPanel from './RolesPanel.jsx';
 import { hasDashboardPermission, isDatabaseSuperadmin } from '../../data/access.js';
 
@@ -81,7 +82,7 @@ const NAV_GROUPS = [
       { id: 'overview', permission: 'overview', label: 'Overview', icon: LayoutDashboard },
       { id: 'seo', permission: 'seo', label: 'SEO', icon: Globe },
       { id: 'blog', permission: 'blog', label: 'Blog', icon: FileText },
-      { id: 'puck', permission: 'blog', label: 'Puck Editor', icon: LayoutTemplate },
+      { id: 'pages', permission: 'pages', label: 'Pages', icon: PanelsTopLeft },
       { id: 'roles', label: 'Roles', icon: Shield }
     ]
   },
@@ -100,7 +101,8 @@ const NAV_GROUPS = [
 function getSavedSection(storageKey, user) {
   if (storageKey) {
     try {
-      const savedSection = localStorage.getItem(storageKey);
+      const saved = localStorage.getItem(storageKey);
+      const savedSection = saved === 'puck' ? 'blog' : saved;
       if (NAV_GROUPS.some(({ items }) => items.some(({ id, permission }) => id === savedSection && hasDashboardPermission(user, permission)))) {
         return savedSection;
       }
@@ -1075,9 +1077,8 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
           {section === 'roles' && isSuperadmin && <RolesPanel />}
           {section === 'seo' && <SeoSettingsPanel />}
-          {(section === 'blog' || section === 'puck') && (
-            <BlogAdmin key={section} editorMode={section === 'puck'} />
-          )}
+          {section === 'blog' && <BlogAdmin />}
+          {section === 'pages' && <PagesAdmin user={user} />}
           {section === 'overview' && <AdminOverview refresh={overviewRefresh} />}
 
           {accountView && (
