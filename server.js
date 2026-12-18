@@ -25,7 +25,7 @@ import bcrypt from "bcryptjs";
 
 // server/dataSource.ts
 import "reflect-metadata";
-import { DataSource } from "typeorm";
+import { DataSource, QueryFailedError } from "typeorm";
 import dotenv from "dotenv";
 
 // server/entities/Lead.ts
@@ -497,10 +497,20 @@ async function initDatabaseSchema() {
       published_data JSON NULL,
       revision INT UNSIGNED NOT NULL DEFAULT 1,
       published_at DATETIME NULL,
+      deleted_at DATETIME NULL,
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX blog_published_at (published_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  const deletedAtColumns = await ds.query("SHOW COLUMNS FROM blog_posts LIKE 'deleted_at'");
+  if (deletedAtColumns.length === 0) {
+    try {
+      await ds.query("ALTER TABLE blog_posts ADD COLUMN deleted_at DATETIME NULL");
+    } catch (error) {
+      const alreadyMigrated = error instanceof QueryFailedError && "code" in error.driverError && error.driverError.code === "ER_DUP_FIELDNAME";
+      if (!alreadyMigrated) throw error;
+    }
+  }
   console.log("TypeORM initialized schema connection.");
   return ds;
 }
@@ -3836,37 +3846,81 @@ var adminRoutes_default = router5;
 // server/routes/blogRoutes.ts
 import { randomUUID as randomUUID2 } from "node:crypto";
 import { Router as Router6 } from "express";
-import { QueryFailedError } from "typeorm";
-var adminBlogRouter = Router6();
-var publicBlogRouter = Router6();
-var SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+import { QueryFailedError as QueryFailedError2 } from "typeorm";
+
+// src/data/blog.js
+var BLOG_SLUG_MAX_LENGTH = 120;
+var BLOG_SLUG_PATTERN = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+var BLOG_DETAILS_FIELDS = {
+  title: { label: "Post title", type: "text", maxLength: 160 },
+  excerpt: { label: "Excerpt", type: "textarea", maxLength: 320 },
+  author: { label: "Author", type: "text", maxLength: 100 },
+  category: { label: "Category", type: "text", maxLength: 80 },
+  tags: { label: "Tags (comma separated)", type: "text", maxLength: 300 },
+  featuredImage: { label: "Featured image URL", type: "text", maxLength: 2048 },
+  featuredImageAlt: { label: "Featured image alt text", type: "text", maxLength: 300 }
+};
+var EMPTY_BLOG_DETAILS = Object.fromEntries(
+  Object.keys(BLOG_DETAILS_FIELDS).map((key) => [key, ""])
+);
+function blogWebUrl(value) {
+  try {
+    const url = new URL(value);
+    if (url.protocol === "https:" || url.protocol === "http:") return url.href;
+  } catch {
+    return void 0;
+  }
+}
+
+// server/blogContent.ts
+import sanitizeHtml from "sanitize-html";
 var blockFields = new Map(Object.entries({
+  RichText: { body: 1e5 },
   Heading: { text: 300 },
   Paragraph: { text: 12e3 },
   Image: { url: 2048, alt: 300, caption: 500 },
   Quote: { text: 3e3, attribution: 300 },
   Link: { url: 2048, label: 160 }
 }));
+var richTextOptions = {
+  allowedTags: ["p", "br", "h2", "h3", "h4", "strong", "b", "em", "i", "u", "s", "del", "a", "ul", "ol", "li", "blockquote", "code", "pre", "hr"],
+  allowedAttributes: {
+    a: ["href", "title", "target", "rel"],
+    ol: ["start", "type"],
+    code: ["class"],
+    "*": ["style"]
+  },
+  allowedClasses: { code: ["language-*"] },
+  allowedStyles: { "*": { "text-align": [/^(?:left|center|right|justify)$/] } },
+  allowedSchemes: ["http", "https", "mailto", "tel"],
+  allowProtocolRelative: false,
+  transformTags: {
+    a: sanitizeHtml.simpleTransform("a", { rel: "noopener noreferrer" })
+  }
+};
 function isRecord(value) {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 function isText(value, maxLength) {
   return typeof value === "string" && value.length <= maxLength;
 }
-function isWebUrl(value) {
-  if (!value) return true;
-  try {
-    const { protocol } = new URL(value);
-    return protocol === "https:" || protocol === "http:";
-  } catch {
-    return false;
+function validateBlogDetails(value) {
+  if (!isRecord(value) || !isText(value.title, BLOG_DETAILS_FIELDS.title.maxLength) || !value.title.trim()) {
+    return null;
   }
+  const details = {};
+  for (const [field, { maxLength }] of Object.entries(BLOG_DETAILS_FIELDS)) {
+    const input = value[field] ?? "";
+    if (!isText(input, maxLength)) return null;
+    details[field] = input.trim();
+  }
+  if (details.featuredImage && !blogWebUrl(details.featuredImage)) return null;
+  return details;
 }
 function validatePostData(value) {
-  if (!isRecord(value) || !isRecord(value.root) || !isRecord(value.root.props)) return null;
-  const { title, excerpt } = value.root.props;
-  if (!isText(title, 160) || !title.trim() || !isText(excerpt, 320)) return null;
-  if (!Array.isArray(value.content) || value.content.length > 100) return null;
+  if (!isRecord(value) || !isRecord(value.root)) return null;
+  const details = validateBlogDetails(value.root.props);
+  if (!details || !Array.isArray(value.content) || value.content.length > 100) return null;
   const content = [];
   const ids = /* @__PURE__ */ new Set();
   for (const block of value.content) {
@@ -3877,13 +3931,31 @@ function validatePostData(value) {
     const props = { id };
     for (const [field, maxLength] of Object.entries(fields)) {
       const text = block.props[field];
-      if (!isText(text, maxLength) || field === "url" && !isWebUrl(text)) return null;
-      props[field] = text;
+      if (!isText(text, maxLength) || field === "url" && text !== "" && !blogWebUrl(text)) return null;
+      props[field] = field === "body" ? sanitizeHtml(text, richTextOptions) : text;
     }
     ids.add(id);
     content.push({ type: block.type, props });
   }
-  return { root: { props: { title: title.trim(), excerpt: excerpt.trim() } }, content };
+  return { root: { props: details }, content };
+}
+function hasPostContent(content) {
+  return content.some(({ type, props }) => {
+    if (type === "RichText") {
+      const text = sanitizeHtml(props.body, { allowedTags: [], allowedAttributes: {} });
+      return Boolean(text.trim());
+    }
+    if (type === "Image") return Boolean(props.url);
+    if (type === "Link") return Boolean(props.url && props.label.trim());
+    return Boolean(props.text.trim());
+  });
+}
+
+// server/routes/blogRoutes.ts
+var adminBlogRouter = Router6();
+var publicBlogRouter = Router6();
+function validRevision(value) {
+  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
 }
 function parsePostData(value) {
   return typeof value === "string" ? JSON.parse(value) : value;
@@ -3903,31 +3975,43 @@ adminBlogRouter.use(requireSuperAdminMiddleware, (req, res, next) => {
     res.status(403).json({ error: "Account is deactivated.", isDeactivated: true });
     return;
   }
+  res.set("Cache-Control", "no-store");
   next();
 });
 adminBlogRouter.get("/", blogHandler(async (_req, res) => {
   const db = await getDataSource();
   const posts = await db.query(`
-    SELECT id, slug, JSON_UNQUOTE(JSON_EXTRACT(draft_data, '$.root.props.title')) AS title,
-           published_at AS publishedAt, updated_at AS updatedAt
+    SELECT id, slug, revision,
+           JSON_UNQUOTE(JSON_EXTRACT(draft_data, '$.root.props.title')) AS title,
+           JSON_UNQUOTE(JSON_EXTRACT(draft_data, '$.root.props.category')) AS category,
+           published_at AS publishedAt, deleted_at AS deletedAt, updated_at AS updatedAt,
+           published_data IS NOT NULL AS hasPublishedVersion
     FROM blog_posts ORDER BY updated_at DESC, id
   `);
   res.json({ posts });
 }));
 adminBlogRouter.post("/", blogHandler(async (req, res) => {
-  const { title, slug } = req.body ?? {};
-  if (!isText(title, 160) || !title.trim() || !isText(slug, 120) || !SLUG_PATTERN.test(slug)) {
-    res.status(400).json({ error: "Enter a title and a slug using lowercase letters, numbers, and single hyphens." });
+  const { slug } = req.body ?? {};
+  if (!isText(slug, BLOG_SLUG_MAX_LENGTH) || !BLOG_SLUG_PATTERN.test(slug)) {
+    res.status(400).json({ error: "Use lowercase letters, numbers, and single hyphens in the URL slug." });
+    return;
+  }
+  const details = validateBlogDetails(req.body);
+  if (!details) {
+    res.status(400).json({ error: "Check the post title, field lengths, and featured image URL." });
     return;
   }
   const id = randomUUID2();
-  const data = { root: { props: { title: title.trim(), excerpt: "" } }, content: [] };
+  const data = {
+    root: { props: details },
+    content: [{ type: "RichText", props: { id: `RichText-${randomUUID2()}`, body: "<p></p>" } }]
+  };
   const db = await getDataSource();
   try {
     await db.query("INSERT INTO blog_posts (id, slug, draft_data) VALUES (?, ?, ?)", [id, slug, JSON.stringify(data)]);
   } catch (error) {
-    if (error instanceof QueryFailedError && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
-      res.status(409).json({ error: "That slug is already in use." });
+    if (error instanceof QueryFailedError2 && "code" in error.driverError && error.driverError.code === "ER_DUP_ENTRY") {
+      res.status(409).json({ error: "That slug is already in use. Posts in the Recycle Bin keep their URLs." });
       return;
     }
     throw error;
@@ -3936,12 +4020,12 @@ adminBlogRouter.post("/", blogHandler(async (req, res) => {
 }));
 adminBlogRouter.get("/:id", blogHandler(async (req, res) => {
   const db = await getDataSource();
-  const [post] = await db.query(
-    "SELECT id, slug, revision, draft_data AS data FROM blog_posts WHERE id = ?",
-    [req.params.id]
-  );
+  const [post] = await db.query(`
+    SELECT id, slug, revision, draft_data AS data, published_at AS publishedAt
+    FROM blog_posts WHERE id = ? AND deleted_at IS NULL
+  `, [req.params.id]);
   if (!post) {
-    res.status(404).json({ error: "Blog post not found." });
+    res.status(404).json({ error: "Blog post not found. Check the Recycle Bin if it was removed." });
     return;
   }
   res.json({ post: { ...post, data: parsePostData(post.data) } });
@@ -3949,12 +4033,12 @@ adminBlogRouter.get("/:id", blogHandler(async (req, res) => {
 adminBlogRouter.put("/:id", blogHandler(async (req, res) => {
   const { revision, publish, data: input } = req.body ?? {};
   const data = validatePostData(input);
-  if (!data || !Number.isSafeInteger(revision) || revision < 1 || typeof publish !== "boolean") {
-    res.status(400).json({ error: "Check the post title, summary, block text, and any image or link URLs." });
+  if (!data || !validRevision(revision) || typeof publish !== "boolean") {
+    res.status(400).json({ error: "Check the post details, block text, and image or link URLs." });
     return;
   }
-  if (publish && !data.content.length) {
-    res.status(400).json({ error: "Add a content block before publishing." });
+  if (publish && !hasPostContent(data.content)) {
+    res.status(400).json({ error: "Add some text or a complete content block before publishing." });
     return;
   }
   const draft = JSON.stringify(data);
@@ -3962,21 +4046,66 @@ adminBlogRouter.put("/:id", blogHandler(async (req, res) => {
   const result = await db.query(`
     UPDATE blog_posts SET draft_data = ?, revision = revision + 1, updated_at = CURRENT_TIMESTAMP
       ${publish ? ", published_data = ?, published_at = COALESCE(published_at, CURRENT_TIMESTAMP)" : ""}
-    WHERE id = ? AND revision = ?
+    WHERE id = ? AND revision = ? AND deleted_at IS NULL
   `, publish ? [draft, draft, req.params.id, revision] : [draft, req.params.id, revision]);
   if (!result.affectedRows) {
-    res.status(409).json({ error: "This post changed in another session. Copy your unsaved edits and reopen the post to load its latest version." });
+    res.status(409).json({ error: "This post has changed or moved to the Recycle Bin. Copy your unsaved edits and reopen it." });
     return;
   }
   res.json({ revision: revision + 1 });
 }));
+adminBlogRouter.delete("/:id", blogHandler(async (req, res) => {
+  const { revision } = req.body ?? {};
+  if (!validRevision(revision)) {
+    res.status(400).json({ error: "A current post revision is required." });
+    return;
+  }
+  const db = await getDataSource();
+  const result = await db.query(`
+    UPDATE blog_posts SET deleted_at = CURRENT_TIMESTAMP, updated_at = CURRENT_TIMESTAMP, revision = revision + 1
+    WHERE id = ? AND revision = ? AND deleted_at IS NULL
+  `, [req.params.id, revision]);
+  if (!result.affectedRows) {
+    res.status(409).json({ error: "This post has changed or is already in the Recycle Bin." });
+    return;
+  }
+  res.json({ success: true });
+}));
+adminBlogRouter.post("/:id/restore", blogHandler(async (req, res) => {
+  const { revision, publish } = req.body ?? {};
+  if (!validRevision(revision) || typeof publish !== "boolean") {
+    res.status(400).json({ error: "Choose how to restore the current post revision." });
+    return;
+  }
+  const db = await getDataSource();
+  const result = await db.query(`
+    UPDATE blog_posts SET deleted_at = NULL, updated_at = CURRENT_TIMESTAMP, revision = revision + 1,
+           published_at = ${publish ? "COALESCE(published_at, CURRENT_TIMESTAMP)" : "NULL"}
+    WHERE id = ? AND revision = ? AND deleted_at IS NOT NULL
+      ${publish ? "AND published_data IS NOT NULL" : ""}
+  `, [req.params.id, revision]);
+  if (!result.affectedRows) {
+    res.status(409).json({ error: "This post has changed or has no published version to restore. Refresh the Recycle Bin and try again." });
+    return;
+  }
+  res.json({ success: true });
+}));
+publicBlogRouter.use((_req, res, next) => {
+  res.set("Cache-Control", "no-cache");
+  next();
+});
 publicBlogRouter.get("/", blogHandler(async (_req, res) => {
   const db = await getDataSource();
   const posts = await db.query(`
     SELECT slug, JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.title')) AS title,
            JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.excerpt')) AS excerpt,
+           JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.author')) AS author,
+           JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.category')) AS category,
+           JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.featuredImage')) AS featuredImage,
+           JSON_UNQUOTE(JSON_EXTRACT(published_data, '$.root.props.featuredImageAlt')) AS featuredImageAlt,
            published_at AS publishedAt
-    FROM blog_posts WHERE published_at IS NOT NULL ORDER BY published_at DESC, slug
+    FROM blog_posts WHERE published_at IS NOT NULL AND deleted_at IS NULL
+    ORDER BY published_at DESC, slug
   `);
   res.json({ posts });
 }));
@@ -3984,7 +4113,7 @@ publicBlogRouter.get("/:slug", blogHandler(async (req, res) => {
   const db = await getDataSource();
   const [post] = await db.query(`
     SELECT slug, published_data AS data, published_at AS publishedAt
-    FROM blog_posts WHERE slug = ? AND published_at IS NOT NULL
+    FROM blog_posts WHERE slug = ? AND published_at IS NOT NULL AND deleted_at IS NULL
   `, [req.params.slug]);
   if (!post) {
     res.status(404).json({ error: "Blog post not found." });

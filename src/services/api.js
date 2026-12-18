@@ -128,6 +128,20 @@ export function saveBlogPostApi(id, update) {
   });
 }
 
+export function trashBlogPostApi(id, revision) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}`, {
+    method: 'DELETE',
+    body: JSON.stringify({ revision })
+  });
+}
+
+export function restoreBlogPostApi(id, revision, publish) {
+  return apiRequest(`/api/admin/blog/${encodeURIComponent(id)}/restore`, {
+    method: 'POST',
+    body: JSON.stringify({ revision, publish })
+  });
+}
+
 export function fetchPublishedBlogPostsApi(signal) {
   return apiRequest('/api/blog', { authenticated: false, signal });
 }

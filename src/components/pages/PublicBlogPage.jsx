@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { Render } from '@puckeditor/core/rsc';
 import { ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { blogWebUrl } from '../../data/blog.js';
 import { fetchPublishedBlogPostApi, fetchPublishedBlogPostsApi } from '../../services/api.js';
 import { blogPuckConfig } from './blogPuckConfig.jsx';
 
@@ -60,18 +61,28 @@ export default function PublicBlogPage({ slug }) {
           {result?.posts.length === 0 && <p className="mt-8 border-t border-slate-200 py-6 text-slate-600 dark:border-slate-800 dark:text-slate-400">No posts have been published yet.</p>}
           {result?.posts.length > 0 && (
             <ul className="mt-8 grid gap-4 border-t border-slate-200 pt-6 sm:grid-cols-2 lg:grid-cols-3 dark:border-slate-800">
-              {result.posts.map((post) => (
-                <li key={post.slug}>
-                  <a href={`/blog/${post.slug}`} className="group block h-full rounded-xl border border-slate-200 p-5 transition-colors hover:border-orange-500 dark:border-slate-800 dark:hover:border-orange-500">
-                    <PublishedDate value={post.publishedAt} />
-                    <h2 className="mt-3 flex items-start justify-between gap-3 text-xl font-bold tracking-tight">
-                      <span className="min-w-0 break-words">{post.title}</span>
-                      <ArrowUpRight aria-hidden="true" size={18} className="mt-1 shrink-0 text-orange-600 dark:text-orange-400" />
-                    </h2>
-                    {post.excerpt && <p className="mt-2 break-words text-sm leading-relaxed text-slate-600 dark:text-slate-400">{post.excerpt}</p>}
-                  </a>
-                </li>
-              ))}
+              {result.posts.map((post) => {
+                const image = blogWebUrl(post.featuredImage);
+                return (
+                  <li key={post.slug}>
+                    <a href={`/blog/${post.slug}`} className="group block h-full overflow-hidden rounded-xl border border-slate-200 transition-colors hover:border-orange-500 dark:border-slate-800 dark:hover:border-orange-500">
+                      {image && <img src={image} alt={post.featuredImageAlt || ''} loading="lazy" className="aspect-video w-full object-cover" />}
+                      <div className="p-5">
+                        <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+                          {post.category && <span className="text-sm font-semibold text-orange-700 dark:text-orange-400">{post.category}</span>}
+                          <PublishedDate value={post.publishedAt} />
+                        </div>
+                        <h2 className="mt-3 flex items-start justify-between gap-3 text-xl font-bold tracking-tight">
+                          <span className="min-w-0 break-words">{post.title}</span>
+                          <ArrowUpRight aria-hidden="true" size={18} className="mt-1 shrink-0 text-orange-600 dark:text-orange-400" />
+                        </h2>
+                        {post.excerpt && <p className="mt-2 break-words text-sm leading-relaxed text-slate-600 dark:text-slate-400">{post.excerpt}</p>}
+                        {post.author && <p className="mt-3 text-sm text-slate-500 dark:text-slate-400">By {post.author}</p>}
+                      </div>
+                    </a>
+                  </li>
+                );
+              })}
             </ul>
           )}
         </main>

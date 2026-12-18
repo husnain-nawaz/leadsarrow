@@ -1,5 +1,5 @@
 import 'reflect-metadata';
-import { DataSource } from 'typeorm';
+import { DataSource, QueryFailedError } from 'typeorm';
 import dotenv from 'dotenv';
 import { Lead } from './entities/Lead.ts';
 import { User } from './entities/User.ts';
@@ -193,10 +193,21 @@ export async function initDatabaseSchema() {
       published_data JSON NULL,
       revision INT UNSIGNED NOT NULL DEFAULT 1,
       published_at DATETIME NULL,
+      deleted_at DATETIME NULL,
       updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
       INDEX blog_published_at (published_at)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4
   `);
+  const deletedAtColumns = await ds.query("SHOW COLUMNS FROM blog_posts LIKE 'deleted_at'");
+  if (deletedAtColumns.length === 0) {
+    try {
+      await ds.query('ALTER TABLE blog_posts ADD COLUMN deleted_at DATETIME NULL');
+    } catch (error) {
+      const alreadyMigrated = error instanceof QueryFailedError &&
+        'code' in error.driverError && error.driverError.code === 'ER_DUP_FIELDNAME';
+      if (!alreadyMigrated) throw error;
+    }
+  }
   console.log('TypeORM initialized schema connection.');
   return ds;
 }
