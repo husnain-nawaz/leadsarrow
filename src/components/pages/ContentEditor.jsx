@@ -1,7 +1,7 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { Puck, Render } from '@puckeditor/core';
 import '@puckeditor/core/puck.css';
-import { ArrowLeft, ExternalLink, Eye } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ExternalLink, Eye } from 'lucide-react';
 
 const viewports = [
   { width: 390, label: 'Mobile' },
@@ -17,6 +17,8 @@ function comparableData(data) {
 export default function ContentEditor({ document, config, plugins, kind, backLabel, onSave, onClose }) {
   const dialog = useRef(null);
   const previewDialog = useRef(null);
+  const discardDialog = useRef(null);
+  const discardId = useId();
   const [initialData] = useState(document.data);
   const editorData = useRef(initialData);
   const savedData = useRef(comparableData(initialData));
@@ -47,7 +49,10 @@ export default function ContentEditor({ document, config, plugins, kind, backLab
 
   function requestClose() {
     if (savingRef.current) return;
-    if (comparableData(editorData.current) !== savedData.current && !window.confirm('Discard unsaved changes?')) return;
+    if (comparableData(editorData.current) !== savedData.current) {
+      if (!discardDialog.current.open) discardDialog.current.showModal();
+      return;
+    }
     onClose();
   }
 
@@ -139,6 +144,37 @@ export default function ContentEditor({ document, config, plugins, kind, backLab
           </button>
         </div>
         {previewData && <article><Render config={config} data={previewData} /></article>}
+      </dialog>
+      <dialog
+        ref={discardDialog}
+        aria-labelledby={`${discardId}-title`}
+        aria-describedby={`${discardId}-message`}
+        onCancel={(event) => event.stopPropagation()}
+        className="fixed inset-0 m-auto w-[calc(100%_-_2rem)] max-w-md rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl backdrop:bg-slate-950/65 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100"
+      >
+        <div className="flex items-start gap-3 px-5 pb-4 pt-5">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-800 dark:bg-amber-950 dark:text-amber-300">
+            <AlertTriangle aria-hidden="true" size={19} />
+          </div>
+          <div>
+            <h2 id={`${discardId}-title`} className="font-display text-base font-bold">Discard unsaved changes?</h2>
+            <p id={`${discardId}-message`} className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+              Your changes since the last save will be lost.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap justify-end gap-2 border-t border-slate-200 bg-slate-50 px-5 py-4 dark:border-slate-800 dark:bg-slate-950/40">
+          <button type="button" onClick={() => discardDialog.current.close()}
+            className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-orange-500 dark:border-slate-700 dark:hover:bg-slate-800">
+            Keep editing
+          </button>
+          <button type="button" onClick={() => {
+            discardDialog.current.close();
+            onClose();
+          }} className="rounded-lg bg-rose-600 px-3 py-2 text-sm font-semibold text-white hover:bg-rose-700 focus-visible:outline-2 focus-visible:outline-rose-500">
+            Discard changes
+          </button>
+        </div>
       </dialog>
     </dialog>
   );
