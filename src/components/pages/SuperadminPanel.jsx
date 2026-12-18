@@ -60,6 +60,7 @@ import BlogAdmin from './BlogAdmin.jsx';
 import PagesAdmin from './PagesAdmin.jsx';
 import RolesPanel from './RolesPanel.jsx';
 import AccountPowersModal from '../modals/AccountPowersModal.jsx';
+import CreateAccountButton from '../modals/CreateAccountButton.jsx';
 import useBodyScrollLock from '../../hooks/useBodyScrollLock.js';
 import { hasDashboardPermission, isDatabaseSuperadmin } from '../../data/access.js';
 
@@ -1087,7 +1088,16 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
 
           {accountView && (
             <div className="space-y-3.5 sm:space-y-4 min-w-0">
-              <h2 className="font-display text-lg font-bold">{accountView.label}</h2>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-lg font-bold">{accountView.label}</h2>
+                {section !== 'admins' && <CreateAccountButton onCreated={() => {
+                  setUserSearchQuery('');
+                  setSelectedPlanFilter('all');
+                  setSelectedPaymentFilter('all');
+                  triggerSuccess('Account created.');
+                  loadAdminData();
+                }} />}
+              </div>
             {/* Filters Bar */}
             <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5 sm:gap-3 bg-white dark:bg-slate-950 p-3 sm:p-4 rounded-xl border border-slate-200 dark:border-slate-800 shadow-xs transition-colors">
               <div className="relative w-full lg:w-72">

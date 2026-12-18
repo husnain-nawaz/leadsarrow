@@ -1,33 +1,26 @@
 import React, { useEffect, useState } from 'react';
-import { DASHBOARD_PERMISSIONS } from '../../data/access.js';
-import PasswordInput from '../PasswordInput.jsx';
+import { DASHBOARD_PERMISSIONS, isDatabaseSuperadmin } from '../../data/access.js';
 import AccessConfirmationModal from '../modals/AccessConfirmationModal.jsx';
 import AccountPowersModal from '../modals/AccountPowersModal.jsx';
-import { assignRole, createStaffAccount, deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
+import CreateAccountButton from '../modals/CreateAccountButton.jsx';
+import { assignRole, deleteRole, getRoles, saveRole } from '../../services/accessApi.js';
 
 const panel = 'space-y-4 rounded-xl border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-950';
 const input = 'mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm dark:border-slate-700 dark:bg-slate-900';
 const primary = 'rounded-lg bg-orange-600 px-4 py-2 text-sm font-semibold text-white hover:bg-orange-700 disabled:opacity-50';
 const secondary = 'rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-100 disabled:opacity-50 dark:border-slate-700 dark:hover:bg-slate-800';
 const emptyRole = { name: '', permissions: [] };
-const emptyAccount = { name: '', email: '', password: '', roleId: '' };
-
-function RoleOptions({ roles }) {
-  return <>
-    <option value="">Member · No dashboard access</option>
-    {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
-  </>;
-}
 
 export default function RolesPanel() {
   const [data, setData] = useState(null);
   const [view, setView] = useState('roles');
   const [roleForm, setRoleForm] = useState(null);
-  const [account, setAccount] = useState(emptyAccount);
   const [assignment, setAssignment] = useState(null);
   const [powerAccount, setPowerAccount] = useState(null);
   const [confirmation, setConfirmation] = useState(null);
   const [search, setSearch] = useState('');
+  const [roleFilter, setRoleFilter] = useState('all');
+  const [statusFilter, setStatusFilter] = useState('all');
   const [pending, setPending] = useState(false);
   const [reload, setReload] = useState(0);
   const [error, setError] = useState('');
@@ -68,9 +61,48 @@ export default function RolesPanel() {
     setNotice('');
   }
 
+  function resetFilters(roleId = 'all') {
+    setSearch('');
+    setRoleFilter(roleId);
+    setStatusFilter('all');
+  }
+
+  function confirmDelete(role) {
+    setError('');
+    setConfirmation({
+      title: 'Delete this role?',
+      description: `Delete ${role.name} from the list of available roles.`,
+      confirmLabel: 'Delete role',
+      operation: async () => {
+        try {
+          await deleteRole(role.id);
+        } catch (failure) {
+          if (failure.status === 409) setReload((value) => value + 1);
+          throw failure;
+        }
+      },
+      notice: 'Role deleted.',
+      onSuccess: () => {
+        setRoleForm(null);
+        setData((current) => ({ ...current, roles: current.roles.filter(({ id }) => id !== role.id) }));
+        if (roleFilter === role.id) setRoleFilter('all');
+      }
+    });
+  }
+
   const { roles, users } = data ?? { roles: [], users: [] };
   const rolesById = new Map(roles.map((role) => [role.id, role]));
-  const members = users.filter((member) => `${member.name} ${member.email}`.toLowerCase().includes(search.trim().toLowerCase()));
+  const assignedCounts = new Map();
+  for (const { roleId } of users) {
+    if (roleId) assignedCounts.set(roleId, (assignedCounts.get(roleId) ?? 0) + 1);
+  }
+  const query = search.trim().toLowerCase();
+  const members = users.filter((member) => {
+    const role = isDatabaseSuperadmin(member) ? 'superadmin' : (member.roleId ?? 'unassigned');
+    const status = Number(member.isDeactivated) === 1 ? 'deactivated' : 'active';
+    return (roleFilter === 'all' || roleFilter === role) && (statusFilter === 'all' || statusFilter === status)
+      && `${member.name} ${member.email}`.toLowerCase().includes(query);
+  });
   return (
     <section className="mx-auto max-w-5xl space-y-4">
       <h2 className="font-display text-2xl font-bold">Roles and access</h2>
@@ -127,33 +159,62 @@ export default function RolesPanel() {
           </div>
         </form>}
         {data && (roles.length ? <ul className="grid gap-3">
-          {roles.map((role) => (
-            <li key={role.id} className={`${panel} flex flex-wrap items-center justify-between gap-3`}>
+          {roles.map((role) => {
+            const assigned = assignedCounts.get(role.id) ?? 0;
+            return <li key={role.id} className={`${panel} flex flex-wrap items-center justify-between gap-3`}>
               <div>
                 <h3 className="font-semibold">{role.name}</h3>
                 <p className="text-sm text-slate-500 dark:text-slate-400">{role.permissions.map((permission) => DASHBOARD_PERMISSIONS[permission]).join(' · ') || 'No dashboard access'}</p>
+                {assigned > 0 && <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                  Unassign this role from {assigned} {assigned === 1 ? 'account' : 'accounts'} before deleting it.
+                </p>}
               </div>
-              <div className="flex gap-2">
+              <div className="flex flex-wrap gap-2">
+                {assigned > 0 && <button type="button" className={secondary} disabled={pending} onClick={() => {
+                  resetFilters(role.id);
+                  openView('accounts');
+                }}>View assigned accounts</button>}
                 <button type="button" className={secondary} disabled={pending} onClick={() => setRoleForm(role)}>Edit</button>
-                <button type="button" className={secondary} disabled={pending} onClick={() => {
-                  setError('');
-                  setConfirmation({
-                    title: 'Delete this role?',
-                    description: `Accounts assigned to ${role.name} will lose the access they inherit from this role.`,
-                    removed: role.permissions, confirmLabel: 'Delete role',
-                    operation: () => deleteRole(role.id), notice: 'Role deleted.', onSuccess: () => setRoleForm(null)
-                  });
-                }}>Delete</button>
+                <button type="button" className={secondary} disabled={pending || assigned > 0} onClick={() => confirmDelete(role)}>Delete</button>
               </div>
-            </li>
-          ))}
+            </li>;
+          })}
         </ul> : <p className="text-sm text-slate-500">No custom roles yet.</p>)}
       </>}
       {data && view === 'accounts' && <>
-        <h3 className="font-semibold">Assign roles to accounts</h3>
-        <label className="block max-w-sm text-sm font-semibold">Find an account<input type="search" className={input} value={search} onChange={(event) => setSearch(event.target.value)} /></label>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold">Assign roles to accounts</h3>
+          <CreateAccountButton roles={roles} onCreated={() => {
+            resetFilters();
+            setNotice('Account created.');
+            setReload((value) => value + 1);
+          }} />
+        </div>
+        <div className="grid items-end gap-3 sm:grid-cols-[2fr_1fr_1fr_auto]">
+          <label className="block text-sm font-semibold">Find an account
+            <input type="search" className={input} value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Name or email" />
+          </label>
+          <label className="block text-sm font-semibold">Role
+            <select className={input} value={roleFilter} onChange={(event) => setRoleFilter(event.target.value)}>
+              <option value="all">All roles</option>
+              <option value="unassigned">No assigned role</option>
+              <option value="superadmin">Superadmin</option>
+              {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
+            </select>
+          </label>
+          <label className="block text-sm font-semibold">Account status
+            <select className={input} value={statusFilter} onChange={(event) => setStatusFilter(event.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="active">Active</option>
+              <option value="deactivated">Deactivated</option>
+            </select>
+          </label>
+          {(search || roleFilter !== 'all' || statusFilter !== 'all') && <button type="button" className={secondary}
+            onClick={() => resetFilters()}>Clear filters</button>}
+        </div>
+        <p className="text-sm text-slate-500 dark:text-slate-400">{members.length} of {users.length} accounts</p>
         {!roles.length && <p className="text-sm text-slate-500 dark:text-slate-400">Create a role to grant dashboard access.</p>}
-        <ul className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
+        {members.length > 0 && <ul aria-label="Role accounts" className="divide-y divide-slate-200 rounded-xl border border-slate-200 dark:divide-slate-800 dark:border-slate-800">
           {members.map((member) => (
             <li key={member.id} className="space-y-3 p-3">
               <div className="flex flex-wrap items-center justify-between gap-3">
@@ -161,10 +222,11 @@ export default function RolesPanel() {
                   <p className="font-semibold">{member.name}</p>
                   <p className="break-all text-sm text-slate-500">{member.email}</p>
                   <p className="text-sm text-slate-600 dark:text-slate-400">
-                    {member.isSuperAdmin ? 'Superadmin · Database managed' : rolesById.get(member.roleId)?.name || 'Member'}
+                    {isDatabaseSuperadmin(member) ? 'Superadmin · Database managed' : rolesById.get(member.roleId)?.name || 'Member'}
+                    {Number(member.isDeactivated) === 1 && ' · Deactivated'}
                   </p>
                 </div>
-                {!member.isSuperAdmin && (
+                {!isDatabaseSuperadmin(member) && (
                   <div className="flex flex-wrap gap-2">
                     <button type="button" className={secondary} disabled={pending}
                       onClick={() => setPowerAccount(member)}>Manage powers</button>
@@ -203,7 +265,8 @@ export default function RolesPanel() {
                     Role for {member.name}
                     <select className={input} value={assignment.roleId} disabled={pending}
                       onChange={(event) => setAssignment({ ...assignment, roleId: event.target.value })}>
-                      <RoleOptions roles={roles} />
+                      <option value="">No assigned role</option>
+                      {roles.map((role) => <option key={role.id} value={role.id}>{role.name}</option>)}
                     </select>
                   </label>
                   <button className={primary} disabled={pending || assignment.roleId === (member.roleId ?? '')}>Save assignment</button>
@@ -212,34 +275,8 @@ export default function RolesPanel() {
               )}
             </li>
           ))}
-        </ul>
+        </ul>}
         {!members.length && <p className="text-sm text-slate-500">No matching accounts.</p>}
-        <form className={panel} onSubmit={(event) => {
-          event.preventDefault();
-          submit(() => createStaffAccount({ ...account, roleId: account.roleId || null }), 'Account created.', () => setAccount(emptyAccount));
-        }}>
-          <h3 className="font-semibold">Create staff or member account</h3>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="block text-sm">Name<input className={input} autoComplete="name" value={account.name} required maxLength={255} onChange={(event) => setAccount({ ...account, name: event.target.value })} /></label>
-            <label className="block text-sm">Email<input className={input} type="email" autoComplete="off" value={account.email} required maxLength={255} onChange={(event) => setAccount({ ...account, email: event.target.value })} /></label>
-            <div>
-              <label className="block text-sm" htmlFor="staff-initial-password">Initial password</label>
-              <PasswordInput
-                id="staff-initial-password"
-                className={input}
-                autoComplete="new-password"
-                visibilityLabel="initial password"
-                value={account.password}
-                required
-                minLength={12}
-                maxLength={72}
-                onChange={(event) => setAccount({ ...account, password: event.target.value })}
-              />
-            </div>
-            <label className="block text-sm">Assigned role<select className={input} value={account.roleId} onChange={(event) => setAccount({ ...account, roleId: event.target.value })}><RoleOptions roles={roles} /></select></label>
-          </div>
-          <button className={primary} disabled={pending}>Create account</button>
-        </form>
       </>}
       {powerAccount && <AccountPowersModal account={powerAccount} onClose={() => setPowerAccount(null)} onSaved={() => {
         setPowerAccount(null);

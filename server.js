@@ -4943,8 +4943,12 @@ rolesRouter.put("/:id", action(async (req) => {
 }));
 rolesRouter.delete("/:id", action(async (req) => {
   const db = await getDataSource();
-  const result = await db.query("DELETE FROM dashboard_roles WHERE id = ?", [req.params.id]);
-  if (!result.affectedRows) throw new AccessError(404, "Role not found.");
+  await db.transaction(async (manager) => {
+    const id = await checkRole(manager, req.params.id);
+    const [assignment] = await manager.query("SELECT 1 FROM account_roles WHERE role_id = ? LIMIT 1", [id]);
+    if (assignment) throw new AccessError(409, "Unassign this role from every account before deleting it.");
+    await manager.query("DELETE FROM dashboard_roles WHERE id = ?", [id]);
+  });
   return { success: true };
 }));
 rolesRouter.put("/accounts/:id", action(async (req) => {
