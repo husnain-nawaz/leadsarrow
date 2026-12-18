@@ -12,7 +12,7 @@ function slugFromTitle(title) {
     .replace(/[^a-z0-9]+/g, '-').replace(/^-+/, '').slice(0, 120).replace(/-+$/, '');
 }
 
-export default function BlogAdmin() {
+export default function BlogAdmin({ editorMode = false }) {
   const [posts, setPosts] = useState(null);
   const [listError, setListError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -75,13 +75,15 @@ export default function BlogAdmin() {
   return (
     <section aria-labelledby="blog-admin-heading" className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="blog-admin-heading" className="text-2xl font-bold tracking-tight">Blog posts</h2>
+        <h2 id="blog-admin-heading" className="text-2xl font-bold tracking-tight">{editorMode ? 'Puck Editor' : 'Blog posts'}</h2>
         <div className="flex flex-wrap gap-2">
-          <a href="/blog" target="_blank" rel="noreferrer" className={secondaryButton}>
-            View blog <ExternalLink aria-hidden="true" size={14} />
-          </a>
+          {!editorMode && (
+            <a href="/blog" target="_blank" rel="noreferrer" className={secondaryButton}>
+              View blog <ExternalLink aria-hidden="true" size={14} />
+            </a>
+          )}
           <button type="button" onClick={() => { setActionError(''); setCreating(true); }} disabled={creating || pending !== null} className={primaryButton}>
-            <Plus aria-hidden="true" size={16} /> New post
+            <Plus aria-hidden="true" size={16} /> {editorMode ? 'New draft' : 'New post'}
           </button>
         </div>
       </div>

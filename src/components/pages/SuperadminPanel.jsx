@@ -3,6 +3,7 @@ import { useSelector, useDispatch } from 'react-redux';
 import {
   Users,
   LayoutDashboard,
+  LayoutTemplate,
   Globe,
   Menu,
   CreditCard,
@@ -77,7 +78,8 @@ const NAV_GROUPS = [
     items: [
       { id: 'overview', label: 'Overview', icon: LayoutDashboard },
       { id: 'seo', label: 'SEO', icon: Globe },
-      { id: 'blog', label: 'Blog', icon: FileText }
+      { id: 'blog', label: 'Blog', icon: FileText },
+      { id: 'puck', label: 'Puck Editor', icon: LayoutTemplate }
     ]
   },
   { label: 'Accounts & plans', items: ACCOUNT_VIEWS },
@@ -1051,7 +1053,9 @@ Brex Financial,brex.com,Pedro Franceschi,CEO,pedro@brex.com,+14155550110,Fintech
 
         <section className="mx-auto w-full min-w-0 max-w-screen-2xl flex-1 px-3 py-4 sm:px-6 sm:py-6">
           {section === 'seo' && <SeoSettingsPanel />}
-          {section === 'blog' && <BlogAdmin />}
+          {(section === 'blog' || section === 'puck') && (
+            <BlogAdmin key={section} editorMode={section === 'puck'} />
+          )}
           {section === 'overview' && <AdminOverview refresh={overviewRefresh} />}
 
           {accountView && (
